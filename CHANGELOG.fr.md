@@ -8,6 +8,12 @@ de mise à jour de l'application : les deux fichiers évoluent ensemble.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les
 numéros de version suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [0.26.6] - 2026-12-01
+
+### Corrections
+
+- Une recherche dans le workspace qui ne trouve rien ne continue plus de tourner en arrière-plan : chaque nouvelle recherche arrête la précédente, et la recherche ne boucle plus sur les liens de dossiers (liens symboliques, jonctions).
+
 ## [0.26.5] - 2026-11-19
 
 ### Corrections

@@ -8,6 +8,12 @@ translation, [`CHANGELOG.fr.md`](CHANGELOG.fr.md), is kept in step with it.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.26.6] - 2026-12-01
+
+### Fixed
+
+- A workspace search that finds nothing no longer keeps running in the background: each new search stops the previous one, and searches no longer loop through folder links (symlinks, junctions).
+
 ## [0.26.5] - 2026-11-19
 
 ### Fixed
