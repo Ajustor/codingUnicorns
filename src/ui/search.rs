@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
 
 use regex::Regex;
 
@@ -75,6 +76,8 @@ pub struct WorkspaceSearch {
     pub results: Option<SearchResults>,
     pub is_searching: bool,
     rx: Option<mpsc::Receiver<SearchResults>>,
+    /// Set to stop the running search thread when a newer one replaces it.
+    cancel: Option<Arc<AtomicBool>>,
     pub selected_match: Option<usize>,
     // ── Replace ────────────────────────────────────────────────────────────
     pub replace_query: String,
@@ -97,6 +100,7 @@ impl WorkspaceSearch {
             results: None,
             is_searching: false,
             rx: None,
+            cancel: None,
             selected_match: None,
             replace_query: String::new(),
             show_replace: false,
@@ -165,7 +169,18 @@ impl WorkspaceSearch {
         });
     }
 
+    /// Stop the search thread in flight, if any: its result is no longer wanted.
+    fn cancel_search(&mut self) {
+        if let Some(cancel) = self.cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.rx = None;
+    }
+
     pub fn start_search(&mut self, workspace: PathBuf) {
+        // Each keystroke starts a search: without this, a query that matches
+        // nothing (so never hits MAX_MATCHES) left every older walk running.
+        self.cancel_search();
         if self.query.is_empty() {
             self.error = None;
             return;
@@ -174,7 +189,6 @@ impl WorkspaceSearch {
             // Invalid pattern: show the error instead of stale results.
             self.results = None;
             self.is_searching = false;
-            self.rx = None;
             return;
         };
         self.is_searching = true;
@@ -182,12 +196,17 @@ impl WorkspaceSearch {
         let query = self.query.clone();
         let (tx, rx) = mpsc::channel();
         self.rx = Some(rx);
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.cancel = Some(cancel.clone());
 
         std::thread::spawn(move || {
             let start = std::time::Instant::now();
             let mut matches = Vec::new();
             let mut searched = 0;
-            search_dir(&workspace, &re, &mut matches, &mut searched);
+            search_dir(&workspace, &re, &mut matches, &mut searched, &cancel);
+            if cancel.load(Ordering::Relaxed) {
+                return;
+            }
             let _ = tx.send(SearchResults {
                 query,
                 matches,
@@ -203,6 +222,7 @@ impl WorkspaceSearch {
                 self.results = Some(results);
                 self.is_searching = false;
                 self.rx = None;
+                self.cancel = None;
             }
         }
         if let Some(rx) = &self.replace_rx {
@@ -461,7 +481,16 @@ impl WorkspaceSearch {
     }
 }
 
-fn search_dir(dir: &Path, re: &Regex, matches: &mut Vec<SearchMatch>, searched: &mut usize) {
+fn search_dir(
+    dir: &Path,
+    re: &Regex,
+    matches: &mut Vec<SearchMatch>,
+    searched: &mut usize,
+    cancel: &AtomicBool,
+) {
+    if cancel.load(Ordering::Relaxed) {
+        return;
+    }
     let dir_entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
         Err(_) => return,
@@ -482,9 +511,9 @@ fn search_dir(dir: &Path, re: &Regex, matches: &mut Vec<SearchMatch>, searched: 
             continue;
         }
 
-        if path.is_dir() {
-            search_dir(&path, re, matches, searched);
-            if matches.len() >= MAX_MATCHES {
+        if is_real_dir(&entry) {
+            search_dir(&path, re, matches, searched, cancel);
+            if matches.len() >= MAX_MATCHES || cancel.load(Ordering::Relaxed) {
                 return;
             }
         } else if path.is_file() {
@@ -499,6 +528,12 @@ fn search_dir(dir: &Path, re: &Regex, matches: &mut Vec<SearchMatch>, searched: 
             }
         }
     }
+}
+
+/// A directory to walk into. Symlinks and Windows junctions to directories
+/// are skipped: one pointing at an ancestor makes the walk endless.
+fn is_real_dir(entry: &std::fs::DirEntry) -> bool {
+    entry.file_type().is_ok_and(|t| t.is_dir())
 }
 
 /// Stop collecting results past this many matching lines.
@@ -582,7 +617,7 @@ fn replace_in_dir(dir: &Path, re: &Regex, replacement: &str, expand: bool) -> us
         ) {
             continue;
         }
-        if path.is_dir() {
+        if is_real_dir(&entry) {
             count += replace_in_dir(&path, re, replacement, expand);
         } else if path.is_file() {
             let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
@@ -790,7 +825,13 @@ mod tests {
         let re = build_matcher(r"foo(\d)", opts(true, true, false)).unwrap();
         let mut matches = Vec::new();
         let mut searched = 0;
-        search_dir(root, &re, &mut matches, &mut searched);
+        search_dir(
+            root,
+            &re,
+            &mut matches,
+            &mut searched,
+            &AtomicBool::new(false),
+        );
         assert_eq!(searched, 2, "build dirs and binary extensions skipped");
         let got: Vec<(usize, usize, usize)> = matches
             .iter()
@@ -807,6 +848,48 @@ mod tests {
             std::fs::read_to_string(root.join("target/c.rs")).unwrap(),
             "foo9\n"
         );
+    }
+
+    #[test]
+    fn a_cancelled_walk_stops_and_a_new_search_cancels_the_old_one() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), "needle").unwrap();
+        let re = build_matcher("needle", SearchOptions::default()).unwrap();
+        let (mut matches, mut searched) = (Vec::new(), 0);
+        search_dir(
+            dir.path(),
+            &re,
+            &mut matches,
+            &mut searched,
+            &AtomicBool::new(true),
+        );
+        assert_eq!((matches.len(), searched), (0, 0));
+
+        let mut s = WorkspaceSearch::new();
+        s.query = "zzz".into();
+        s.start_search(dir.path().to_path_buf());
+        let first = s.cancel.clone().unwrap();
+        s.start_search(dir.path().to_path_buf());
+        assert!(first.load(Ordering::Relaxed), "older walk told to stop");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_an_ancestor_is_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+        std::fs::write(dir.path().join("sub/a.txt"), "needle").unwrap();
+        std::os::unix::fs::symlink(dir.path(), dir.path().join("sub/loop")).unwrap();
+        let re = build_matcher("needle", SearchOptions::default()).unwrap();
+        let (mut matches, mut searched) = (Vec::new(), 0);
+        search_dir(
+            dir.path(),
+            &re,
+            &mut matches,
+            &mut searched,
+            &AtomicBool::new(false),
+        );
+        assert_eq!(matches.len(), 1);
     }
 
     #[test]

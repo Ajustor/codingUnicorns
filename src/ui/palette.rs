@@ -786,7 +786,9 @@ fn walk_dir_fallback(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
         ) {
             continue;
         }
-        if path.is_dir() {
+        // `file_type` doesn't follow links: a symlink or junction to an
+        // ancestor would make the walk endless.
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
             walk_dir_fallback(&path, out);
         } else if path.is_file() {
             out.push(path);
