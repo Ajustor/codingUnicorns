@@ -95,8 +95,9 @@ impl Terminal {
         }
     }
 
-    pub fn new(user_shell: &str) -> Self {
-        let (pty, shell_name, error) = Self::spawn_shell(user_shell);
+    /// Start the user's shell, in `cwd` when given (the workspace folder).
+    pub fn new(user_shell: &str, cwd: Option<&std::path::Path>) -> Self {
+        let (pty, shell_name, error) = Self::spawn_shell(user_shell, cwd);
         let msg = if let Some(err) = error {
             format!(
                 "Failed to start shell: {err}
@@ -137,7 +138,10 @@ Is it installed and on PATH?
 
     /// Returns the PTY (if any spawn succeeded), the shell name, and an error
     /// message listing what was tried if every attempt failed.
-    fn spawn_shell(user_shell: &str) -> (Option<Pty>, String, Option<String>) {
+    fn spawn_shell(
+        user_shell: &str,
+        cwd: Option<&std::path::Path>,
+    ) -> (Option<Pty>, String, Option<String>) {
         let (shell_path, shell_args) = resolve_shell(user_shell);
         let shell_name = std::path::Path::new(&shell_path)
             .file_name()
@@ -146,7 +150,7 @@ Is it installed and on PATH?
             .to_string();
 
         // Try spawning the resolved shell
-        if let Some(pty) = Self::try_spawn(&shell_path, &shell_args, None) {
+        if let Some(pty) = Self::try_spawn(&shell_path, &shell_args, cwd) {
             return (Some(pty), shell_name, None);
         }
 
@@ -155,7 +159,7 @@ Is it installed and on PATH?
         // Fallback: try cmd.exe on Windows
         #[cfg(windows)]
         {
-            if let Some(pty) = Self::try_spawn("cmd.exe", &[], None) {
+            if let Some(pty) = Self::try_spawn("cmd.exe", &[], cwd) {
                 return (Some(pty), "cmd".to_string(), None);
             }
             tried.push_str(", cmd.exe");
@@ -164,7 +168,7 @@ Is it installed and on PATH?
         // Fallback: try /bin/sh on Unix
         #[cfg(not(windows))]
         {
-            if let Some(pty) = Self::try_spawn("/bin/sh", &[], None) {
+            if let Some(pty) = Self::try_spawn("/bin/sh", &[], cwd) {
                 return (Some(pty), "sh".to_string(), None);
             }
             tried.push_str(", /bin/sh");

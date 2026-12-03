@@ -307,7 +307,9 @@ impl CodingUnicorns {
             pending_definition_id: None,
             pending_completion_id: None,
             last_lsp_content_version: 0,
-            terminals: vec![Terminal::new(&shell_override)],
+            // The first terminal is started below, once the workspace is known,
+            // so it opens in the workspace folder.
+            terminals: Vec::new(),
             active_terminal: 0,
             status_bar: StatusBar::new(),
             palette,
@@ -459,6 +461,9 @@ impl CodingUnicorns {
 
         crate::launch_log::step("workspace and session restored");
 
+        app.terminals
+            .push(Terminal::new(&shell_override, app.workspace_path.as_deref()));
+
         if !app.config.tour_seen {
             app.tour.start();
         }
@@ -564,7 +569,10 @@ impl CodingUnicorns {
             match action {
                 Action::Toast { text } => self.toast(text),
                 Action::Terminal { command } => {
-                    let mut term = crate::terminal::Terminal::new(&self.config.shell);
+                    let mut term = crate::terminal::Terminal::new(
+                        &self.config.shell,
+                        self.workspace_path.as_deref(),
+                    );
                     // `\r` is Enter for every shell (a bare `\n` does not submit
                     // in PowerShell).
                     term.send_input(&format!("{command}\r"));

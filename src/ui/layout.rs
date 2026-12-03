@@ -519,7 +519,10 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                     .on_hover_text("New terminal")
                     .clicked()
                 {
-                    app.terminals.push(Terminal::new(&app.config.shell));
+                    app.terminals.push(Terminal::new(
+                        &app.config.shell,
+                        app.workspace_path.as_deref(),
+                    ));
                     app.active_terminal = app.terminals.len() - 1;
                 }
 
