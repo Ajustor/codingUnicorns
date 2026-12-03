@@ -8,6 +8,22 @@ translation, [`CHANGELOG.fr.md`](CHANGELOG.fr.md), is kept in step with it.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `scripts/install-cli.sh` also finds the AppImage (`~/Applications`,
+  `~/Downloads`…) or takes its path as argument, and adds the folder of the
+  `cu` link to the `PATH` itself (bash, zsh, fish); `NO_MODIFY_PATH=1` skips it.
+
+### Fixed
+
+- Linux: the AppImage and the bare binary start again. Built on the latest
+  Ubuntu, they required a too recent glibc ("version `GLIBC_2.43' not found");
+  they are now built on Ubuntu 22.04 and run on any distribution with glibc
+  2.35 or newer (Ubuntu 22.04+, Debian 12+, Fedora 36+…). The release checks
+  that ceiling.
+
 ## [0.27.1] - 2026-12-03
 
 ### Fixed
