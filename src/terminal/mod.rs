@@ -1002,7 +1002,10 @@ mod tests {
         let ctx = egui::Context::default();
         // A prompt, then text to the right of the cursor (a right prompt).
         let (mut t, _out, _cell) = shown_terminal(&ctx, "PS> \x1b[1;40H10:36\x1b[1;5H");
-        assert_eq!((t.performer.buf.cursor_row, t.performer.buf.cursor_col), (0, 4));
+        assert_eq!(
+            (t.performer.buf.cursor_row, t.performer.buf.cursor_col),
+            (0, 4)
+        );
         let out = run_frame_full(&ctx, &mut t, vec![], egui::Modifiers::NONE);
         let shapes: Vec<&egui::Shape> = out.shapes.iter().map(|c| &c.shape).collect();
         let cursor = shapes
@@ -1013,7 +1016,10 @@ mod tests {
             .iter()
             .rposition(|s| matches!(s, egui::Shape::Text(t) if t.galley.text().contains("10:36")))
             .expect("row text drawn");
-        assert!(cursor > row_text, "cursor ({cursor}) above the text ({row_text})");
+        assert!(
+            cursor > row_text,
+            "cursor ({cursor}) above the text ({row_text})"
+        );
     }
 
     #[test]

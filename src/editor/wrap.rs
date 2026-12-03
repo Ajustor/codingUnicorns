@@ -546,9 +546,17 @@ mod tests {
         assert_eq!(indent_unit_chars(true, 0), 1);
         assert_eq!(indent_unit_chars(false, 8), 1, "one tab per level");
         assert_eq!(indent_levels("        x", true, 4), 2);
-        assert_eq!(indent_levels("      x", true, 4), 1, "partial level ignored");
+        assert_eq!(
+            indent_levels("      x", true, 4),
+            1,
+            "partial level ignored"
+        );
         assert_eq!(indent_levels("\t\t\tx", false, 1), 3);
-        assert_eq!(indent_levels("\t  x", true, 2), 0, "tabs don't count as spaces");
+        assert_eq!(
+            indent_levels("\t  x", true, 2),
+            0,
+            "tabs don't count as spaces"
+        );
         assert_eq!(indent_levels("x", true, 4), 0);
     }
 
