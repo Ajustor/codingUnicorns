@@ -8,6 +8,14 @@ de mise à jour de l'application : les deux fichiers évoluent ensemble.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les
 numéros de version suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [0.26.10] - 2026-12-03
+
+### Corrections
+
+- Le curseur du terminal est de nouveau visible quand du texte le suit, comme un prompt aligné à droite.
+- Le terminal affiche les icônes des prompts (oh-my-posh, starship…) grâce à une Nerd Font installée sur votre machine.
+- Les guides d'indentation sont alignés sur le texte : chacun se place au début de son niveau, sous la première lettre de la ligne parente, tabulations comprises.
+
 ## [0.26.9] - 2026-12-03
 
 ### Corrections
