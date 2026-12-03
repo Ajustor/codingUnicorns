@@ -48,6 +48,7 @@ jobs:
     name: Build ${{ matrix.artifact }}
     needs: verify-version
     runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
     env:
       # Authenticode signing is opt-in: it only runs when both secrets are set.
       # Secrets can't be referenced in `if:` directly, hence this flag.
@@ -58,6 +59,10 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
+            # Built on Ubuntu 22.04 (glibc 2.35), not on ubuntu-latest: the binary and
+            # the AppImage only start on systems with a glibc at least as recent as
+            # the build machine's (ubuntu-latest's 2.43 fails nearly everywhere).
+            container: ubuntu:22.04
             artifact: coding-unicorns-linux-x64
 
           #- os: macos-latest
@@ -73,6 +78,17 @@ jobs:
             artifact: coding-unicorns-windows-x64.exe
 
     steps:
+      # The bare ubuntu:22.04 image has neither sudo, git, curl nor a C toolchain.
+      - name: Prepare the Linux build container
+        if: matrix.container
+        timeout-minutes: 10
+        run: |
+          # No prompt from later installs (tzdata comes with the GTK packages).
+          echo 'debconf debconf/frontend select Noninteractive' | debconf-set-selections
+          apt-get -o Acquire::Retries=5 update
+          DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
+            sudo git curl ca-certificates build-essential pkg-config file
+
       - uses: actions/checkout@v5
 
       - name: Install Rust stable
@@ -83,7 +99,7 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
-          key: release-${{ matrix.target }}
+          key: release-${{ matrix.target }}${{ matrix.container && '-jammy' || '' }}
 
       # The build needs no system -dev package: file dialogs go through the XDG
       # portal (no GTK), X11 / xkbcommon / Wayland are loaded at run time and
@@ -105,6 +121,8 @@ jobs:
       # no OpenSSL / libgit2 / libssh2 from the build machine on Linux.
       - name: Check linked libraries
         if: matrix.os != 'windows-latest'
+        env:
+          MAX_GLIBC: '2.35'
         run: bash scripts/check-linked-libs.sh target/${{ matrix.target }}/release/coding-unicorns
 
       # ── Windows code signing (optional) ────────────────────────────────────
