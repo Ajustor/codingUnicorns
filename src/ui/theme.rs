@@ -152,12 +152,108 @@ pub fn app_fonts() -> egui::FontDefinitions {
         .get_mut(&egui::FontFamily::Proportional)
         .unwrap()
         .push("Symbola".to_owned());
-    fonts
+    let mono = fonts
         .families
         .get_mut(&egui::FontFamily::Monospace)
-        .unwrap()
-        .push("Symbola".to_owned());
+        .unwrap();
+    // An installed Nerd Font supplies the icons of shell prompts (oh-my-posh,
+    // starship, powerlevel10k…) in the terminal, before the Symbola fallback.
+    if let Some(data) = nerd_font() {
+        mono.push(NERD_FONT.to_owned());
+        fonts.font_data.insert(NERD_FONT.to_owned(), data);
+    }
+    mono.push("Symbola".to_owned());
     fonts
+}
+
+const NERD_FONT: &str = "NerdFont";
+
+/// The first Nerd Font installed on this machine, read once (fonts are rebuilt
+/// on zoom). `None` when there is none.
+fn nerd_font() -> Option<std::sync::Arc<egui::FontData>> {
+    use std::sync::{Arc, OnceLock};
+    static FONT: OnceLock<Option<Arc<egui::FontData>>> = OnceLock::new();
+    FONT.get_or_init(|| {
+        let path = pick_nerd_font(font_dirs().iter().flat_map(|d| font_files(d, 3)))?;
+        let bytes = std::fs::read(path).ok()?;
+        Some(Arc::new(egui::FontData::from_owned(bytes)))
+    })
+    .clone()
+}
+
+/// Folders fonts are installed in, for the current user and the system.
+fn font_dirs() -> Vec<std::path::PathBuf> {
+    let env = |k: &str| std::env::var_os(k).map(std::path::PathBuf::from);
+    let mut dirs = Vec::new();
+    #[cfg(windows)]
+    {
+        dirs.extend(env("LOCALAPPDATA").map(|d| d.join(r"Microsoft\Windows\Fonts")));
+        dirs.extend(env("WINDIR").map(|d| d.join("Fonts")));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        dirs.extend(env("HOME").map(|d| d.join("Library/Fonts")));
+        dirs.push("/Library/Fonts".into());
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        dirs.extend(env("XDG_DATA_HOME").map(|d| d.join("fonts")));
+        if let Some(home) = env("HOME") {
+            dirs.push(home.join(".local/share/fonts"));
+            dirs.push(home.join(".fonts"));
+        }
+        dirs.push("/usr/local/share/fonts".into());
+        dirs.push("/usr/share/fonts".into());
+    }
+    dirs
+}
+
+/// Font files under `dir`, down to `depth` levels of subfolders.
+fn font_files(dir: &std::path::Path, depth: usize) -> Vec<std::path::PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        match entry.file_type() {
+            Ok(t) if t.is_dir() && depth > 0 => files.extend(font_files(&path, depth - 1)),
+            Ok(t) if t.is_file() => files.push(path),
+            _ => {}
+        }
+    }
+    files
+}
+
+/// The Nerd Font to load among `files`: a regular weight, the `Mono` variant
+/// first (its icons are one cell wide, which keeps the terminal grid aligned),
+/// never the proportional `Propo` one.
+fn pick_nerd_font(
+    files: impl IntoIterator<Item = std::path::PathBuf>,
+) -> Option<std::path::PathBuf> {
+    files
+        .into_iter()
+        .filter_map(|path| {
+            let name = path.file_name()?.to_str()?.to_lowercase();
+            let font = name.ends_with(".ttf") || name.ends_with(".otf");
+            let squashed = name.replace([' ', '-', '_'], "");
+            if !font || !squashed.contains("nerdfont") || name.contains("propo") {
+                return None;
+            }
+            // The variant suffix, not a family name such as "JetBrains Mono".
+            let mono = squashed.contains("nerdfontmono") || squashed.contains("completemono");
+            let stem = name.rsplit_once('.').map_or(name.as_str(), |(s, _)| s);
+            let regular = stem.ends_with("regular") || !stem.contains('-');
+            let rank = match (mono, regular) {
+                (true, true) => 0,
+                (false, true) => 1,
+                (true, false) => 2,
+                (false, false) => 3,
+            };
+            Some((rank, name, path))
+        })
+        .min_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)))
+        .map(|(_, _, path)| path)
 }
 
 /// Rebuild the palette + spacing from config, push the matching egui `Visuals`
@@ -210,6 +306,74 @@ pub fn apply_theme(ctx: &egui::Context, config: &crate::config::Config) -> (Pale
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pick(names: &[&str]) -> Option<String> {
+        pick_nerd_font(names.iter().map(std::path::PathBuf::from))
+            .map(|p| p.to_string_lossy().into_owned())
+    }
+
+    #[test]
+    fn nerd_font_prefers_the_regular_mono_variant() {
+        let installed = [
+            "Arial.ttf",
+            "CaskaydiaCoveNerdFont-SemiBold.ttf",
+            "CaskaydiaCoveNerdFontPropo-Regular.ttf",
+            "CaskaydiaCoveNerdFont-Regular.ttf",
+            "CaskaydiaCoveNerdFontMono-Bold.ttf",
+            "CaskaydiaCoveNerdFontMono-Regular.ttf",
+            "readme.md",
+        ];
+        assert_eq!(
+            pick(&installed).as_deref(),
+            Some("CaskaydiaCoveNerdFontMono-Regular.ttf")
+        );
+        // Without a Mono variant: the regular weight.
+        assert_eq!(
+            pick(&installed[..4]).as_deref(),
+            Some("CaskaydiaCoveNerdFont-Regular.ttf")
+        );
+        // "Mono" in the family name is not the Mono variant.
+        assert_eq!(
+            pick(&[
+                "JetBrainsMonoNerdFont-Regular.ttf",
+                "MesloLGLNerdFontMono-Regular.ttf"
+            ])
+            .as_deref(),
+            Some("MesloLGLNerdFontMono-Regular.ttf")
+        );
+        // Older naming, with spaces ("Nerd Font Complete").
+        assert_eq!(
+            pick(&["Hack Regular Nerd Font Complete Mono.ttf"]).as_deref(),
+            Some("Hack Regular Nerd Font Complete Mono.ttf")
+        );
+    }
+
+    #[test]
+    fn no_nerd_font_without_one_installed() {
+        assert_eq!(pick(&["Arial.ttf", "Consolas.ttf", "NerdFont.txt"]), None);
+        assert_eq!(pick(&["FiraCodeNerdFontPropo-Regular.ttf"]), None);
+    }
+
+    #[test]
+    fn font_files_walks_subfolders_up_to_the_depth() {
+        let d = tempfile::tempdir().unwrap();
+        let deep = d.path().join("a").join("b");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(d.path().join("top.ttf"), "").unwrap();
+        std::fs::write(d.path().join("a").join("mid.ttf"), "").unwrap();
+        std::fs::write(deep.join("low.ttf"), "").unwrap();
+        let names = |depth| {
+            let mut n: Vec<_> = font_files(d.path(), depth)
+                .iter()
+                .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+                .collect();
+            n.sort();
+            n
+        };
+        assert_eq!(names(1), ["mid.ttf", "top.ttf"]);
+        assert_eq!(names(2), ["low.ttf", "mid.ttf", "top.ttf"]);
+        assert!(font_files(&d.path().join("missing"), 3).is_empty());
+    }
 
     #[test]
     fn mix_midpoint_is_grey() {
