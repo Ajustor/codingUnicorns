@@ -5,11 +5,16 @@ use fuzzy_matcher::FuzzyMatcher;
 
 /// A single completion entry: the text to insert plus an optional kind tag
 /// (e.g. "Function", "Keyword") used to render a colored badge in the popup.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Suggestion {
     pub label: String,
     pub kind: Option<String>,
     pub match_indices: Vec<usize>,
+    /// Shown dimmed after the label: the path a completion imports, its type.
+    pub detail: Option<String>,
+    /// The language server's item: what to insert, and the edits (`use`)
+    /// that come with it.
+    pub lsp: Option<Box<crate::lsp::client::CompletionItem>>,
 }
 
 impl Suggestion {
@@ -18,6 +23,7 @@ impl Suggestion {
             label,
             kind: kind.map(|k| k.to_string()),
             match_indices,
+            ..Default::default()
         }
     }
 }
@@ -89,8 +95,13 @@ impl Autocomplete {
 
     /// Returns the label to confirm, if any.
     pub fn confirm(&self) -> Option<&str> {
-        if self.visible && !self.suggestions.is_empty() {
-            Some(self.suggestions[self.selected].label.as_str())
+        self.confirm_suggestion().map(|s| s.label.as_str())
+    }
+
+    /// The suggestion to confirm, if any.
+    pub fn confirm_suggestion(&self) -> Option<&Suggestion> {
+        if self.visible {
+            self.suggestions.get(self.selected)
         } else {
             None
         }
@@ -129,7 +140,12 @@ impl Autocomplete {
         }
 
         const ITEM_HEIGHT: f32 = 20.0;
-        const POPUP_WIDTH: f32 = 240.0;
+        // Wider when items carry a detail (the path a completion imports).
+        let popup_width: f32 = if self.suggestions.iter().any(|s| s.detail.is_some()) {
+            420.0
+        } else {
+            240.0
+        };
         const BADGE_W: f32 = 22.0;
         const MAX_VISIBLE: usize = 8;
 
@@ -164,7 +180,7 @@ impl Autocomplete {
                         let is_selected = actual_idx == self.selected;
 
                         let (rect, _) = ui.allocate_exact_size(
-                            egui::vec2(POPUP_WIDTH, ITEM_HEIGHT),
+                            egui::vec2(popup_width, ITEM_HEIGHT),
                             egui::Sense::hover(),
                         );
 
@@ -208,7 +224,17 @@ impl Autocomplete {
                             rect.min.x + BADGE_W,
                             rect.center().y - galley.size().y / 2.0,
                         );
+                        let label_w = galley.size().x;
                         ui.painter().galley(text_pos, galley, palette.text);
+                        if let Some(detail) = &suggestion.detail {
+                            ui.painter().with_clip_rect(rect).text(
+                                egui::pos2(text_pos.x + label_w + 8.0, rect.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                detail,
+                                egui::FontId::monospace(11.0),
+                                palette.text_faint,
+                            );
+                        }
                     }
                 });
             });
@@ -248,7 +274,7 @@ mod tests {
         Suggestion {
             label: label.to_string(),
             kind: kind.map(str::to_string),
-            match_indices: vec![],
+            ..Default::default()
         }
     }
 
@@ -459,6 +485,7 @@ mod tests {
                     label: format!("item{i}"),
                     kind: kinds[i % kinds.len()].map(str::to_string),
                     match_indices: vec![0, 1],
+                    ..Default::default()
                 })
                 .collect(),
         );

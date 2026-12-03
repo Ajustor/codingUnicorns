@@ -467,6 +467,12 @@ pub struct Editor {
     // ── Breadcrumbs ─────────────────────────────────────────────────────────
     /// Set true for one frame after an explicit Ctrl+S save, so the app can toast.
     pub just_saved: bool,
+    /// Successful saves so far, however made: the app tells the language
+    /// server (`didSave`) when it grows.
+    pub save_count: u64,
+    /// A language server completion just inserted that changes more of the
+    /// file (its `use`): the app applies or resolves it.
+    pub accepted_completion: Option<crate::lsp::client::CompletionItem>,
     /// Ctrl+S on an untitled buffer: the app asks where to save it.
     pub save_as_requested: bool,
     /// Why the last Ctrl+S failed, for the app to report.
@@ -584,6 +590,8 @@ impl Editor {
             fold_regions: Vec::new(),
             fold_regions_version: -1,
             just_saved: false,
+            save_count: 0,
+            accepted_completion: None,
             save_as_requested: false,
             save_error: None,
             line_diff: Vec::new(),
@@ -704,7 +712,8 @@ impl Editor {
     /// Apply language-server text edits (start line/col, end line/col, new
     /// text), all expressed against the current text, as one undo step. Each
     /// range is replaced exactly, whatever lines it spans; ranges past the end
-    /// of a line or of the document are clamped.
+    /// of a line or of the document are clamped. The cursors follow the text
+    /// they were in: a `use` added above moves them down a line.
     pub fn apply_text_edits(&mut self, mut edits: Vec<(u32, u32, u32, u32, String)>) {
         if edits.is_empty() {
             return;
@@ -712,6 +721,12 @@ impl Editor {
         // Bottom-to-top, so earlier ranges keep their positions.
         edits.sort_by_key(|e| std::cmp::Reverse((e.0, e.1)));
         self.buffer.checkpoint();
+        // Cursor char indices in the original text, then in the edited one.
+        let original: Vec<usize> = std::iter::once(&self.cursor)
+            .chain(&self.extra_cursors)
+            .map(|c| self.clamped_char_index(c.row, c.col))
+            .collect();
+        let mut moved = original.clone();
         for (sl, sc, el, ec, new_text) in edits {
             let start = self.clamped_char_index(sl as usize, sc as usize);
             let end = self.clamped_char_index(el as usize, ec as usize).max(start);
@@ -720,18 +735,24 @@ impl Editor {
             let text = new_text.replace("\r\n", "\n");
             let (row, col) = self.buffer.position_of(start);
             self.buffer.insert_str(row, col, &text);
+            let len = text.chars().count();
+            for (&at, new) in original.iter().zip(&mut moved) {
+                if at >= end {
+                    *new = *new + len - (end - start);
+                } else if at > start {
+                    // Inside the replaced text: as far into the new one.
+                    *new = *new - (at - start) + (at - start).min(len);
+                }
+            }
         }
-        // Keep the cursors inside the new text.
-        let last = self.buffer.num_lines().saturating_sub(1);
-        let clamp = |c: &mut Cursor, buf: &Buffer| {
-            let row = c.row.min(last);
-            let col = c.col.min(buf.line_len(row));
+        let place = |c: &mut Cursor, buf: &Buffer, idx: usize| {
+            let (row, col) = buf.position_of(idx.min(buf.rope_len()));
             c.clear_selection();
             c.set_position(row, col);
         };
-        clamp(&mut self.cursor, &self.buffer);
-        for c in &mut self.extra_cursors {
-            clamp(c, &self.buffer);
+        place(&mut self.cursor, &self.buffer, moved[0]);
+        for (c, &idx) in self.extra_cursors.iter_mut().zip(&moved[1..]) {
+            place(c, &self.buffer, idx);
         }
         self.dedup_cursors();
         self.is_modified = true;
@@ -826,6 +847,7 @@ impl Editor {
         let bytes = text_format::encode(&self.buffer.to_string(), self.text_format);
         std::fs::write(path, bytes)?;
         self.buffer.mark_saved();
+        self.save_count += 1;
         self.is_modified = false;
         self.invalidate_line_diff();
         Ok(())
@@ -4456,6 +4478,49 @@ mod tests {
     }
 
     #[test]
+    fn cursors_follow_the_text_around_edits() {
+        let mut ed = editor_with("fn main() {\n    HashMap::new();\n}\n");
+        ed.cursor.set_position(1, 11);
+        // A `use` added at the top moves the cursor down, on the same text.
+        ed.apply_text_edits(vec![(
+            0,
+            0,
+            0,
+            0,
+            "use std::collections::HashMap;\n\n".into(),
+        )]);
+        assert_eq!(ed.cursor.position(), (3, 11));
+        // An edit after the cursor leaves it; one before it on its line shifts it.
+        ed.apply_text_edits(vec![
+            (3, 13, 3, 16, "with_capacity(1)".into()),
+            (3, 4, 3, 4, "let _m = ".into()),
+        ]);
+        assert_eq!(
+            ed.buffer.line(3),
+            "    let _m = HashMap::with_capacity(1)();"
+        );
+        assert_eq!(ed.cursor.position(), (3, 20));
+        // Inside a replaced range: as far into the new text, at most its end.
+        ed.cursor.set_position(3, 15);
+        ed.apply_text_edits(vec![(3, 13, 3, 20, "Map".into())]);
+        assert_eq!(ed.cursor.position(), (3, 15));
+        ed.cursor.set_position(3, 15);
+        ed.apply_text_edits(vec![(3, 13, 3, 16, "M".into())]);
+        assert_eq!(ed.cursor.position(), (3, 14));
+    }
+
+    #[test]
+    fn save_count_grows_with_each_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ed = editor_with("");
+        ed.set_content("x".into(), Some(dir.path().join("a.rs")));
+        assert_eq!(ed.save_count, 0);
+        ed.save().unwrap();
+        ed.save().unwrap();
+        assert_eq!(ed.save_count, 2);
+    }
+
+    #[test]
     fn single_line_text_edits_apply_bottom_to_top() {
         let mut ed = editor_with("a=1\nb=2");
         ed.apply_text_edits(vec![(0, 1, 0, 2, " = ".into()), (1, 1, 1, 2, " = ".into())]);
@@ -5831,8 +5896,7 @@ mod tests {
                 .iter()
                 .map(|l| autocomplete::Suggestion {
                     label: l.to_string(),
-                    kind: None,
-                    match_indices: vec![],
+                    ..Default::default()
                 })
                 .collect(),
         );
@@ -5852,6 +5916,47 @@ mod tests {
         assert_eq!(text(&ed), "x world");
         assert_eq!(ed.cursor.position(), (0, 7));
         assert!(!ed.autocomplete.visible);
+    }
+
+    #[test]
+    fn a_language_server_item_inserts_its_text_and_hands_over_its_import() {
+        let (mut h, mut ed) = setup("let m = Has");
+        ed.cursor.set_position(0, 11);
+        let item =
+            |label: &str, insert: Option<&str>, resolve: bool| crate::lsp::client::CompletionItem {
+                label: label.into(),
+                detail: None,
+                kind: "Struct".into(),
+                insert_text: insert.map(str::to_string),
+                additional_edits: vec![],
+                resolve: resolve.then(|| serde_json::json!({"label": label, "data": {}})),
+            };
+        ed.autocomplete
+            .set_lsp_suggestions(vec![autocomplete::Suggestion {
+                label: "HashMap".into(),
+                lsp: Some(Box::new(item("HashMap", None, true))),
+                ..Default::default()
+            }]);
+        h.press(&mut ed, Key::Enter, NONE);
+        assert_eq!(text(&ed), "let m = HashMap");
+        let accepted = ed
+            .accepted_completion
+            .take()
+            .expect("its `use` is to be resolved");
+        assert_eq!(accepted.label, "HashMap");
+
+        // `push(…)` inserts `push`, and has nothing more to bring.
+        let (mut h, mut ed) = setup("v.pu");
+        ed.cursor.set_position(0, 4);
+        ed.autocomplete
+            .set_lsp_suggestions(vec![autocomplete::Suggestion {
+                label: "push(…)".into(),
+                lsp: Some(Box::new(item("push(…)", Some("push"), false))),
+                ..Default::default()
+            }]);
+        h.press(&mut ed, Key::Enter, NONE);
+        assert_eq!(text(&ed), "v.push");
+        assert!(ed.accepted_completion.is_none());
     }
 
     #[test]

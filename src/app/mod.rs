@@ -70,6 +70,8 @@ pub struct CodingUnicorns {
     pub pending_completion_id: Option<lsp_ops::PendingLsp>,
     /// Last editor content_version sent to the LSP server (to detect changes).
     pub last_lsp_content_version: i32,
+    /// `editor.save_count` the language server last heard of (`didSave`).
+    pub last_lsp_save_count: u64,
     pub terminals: Vec<Terminal>,
     pub active_terminal: usize,
     pub status_bar: StatusBar,
@@ -153,6 +155,8 @@ pub struct CodingUnicorns {
     pub pending_signature_id: Option<lsp_ops::PendingLsp>,
     /// Pending LSP formatting request id.
     pub pending_format_id: Option<lsp_ops::PendingLsp>,
+    /// `completionItem/resolve` of the completion just inserted: its `use`.
+    pub pending_resolve_id: Option<lsp_ops::PendingLsp>,
     // ── Auto-save ────────────────────────────────────────────────────────────
     /// Last content_version seen — used to detect edits for auto-save.
     pub last_edit_version_seen: i32,
@@ -307,6 +311,7 @@ impl CodingUnicorns {
             pending_definition_id: None,
             pending_completion_id: None,
             last_lsp_content_version: 0,
+            last_lsp_save_count: 0,
             // The first terminal is started below, once the workspace is known,
             // so it opens in the workspace folder.
             terminals: Vec::new(),
@@ -370,6 +375,7 @@ impl CodingUnicorns {
             code_actions_show_pending: false,
             pending_signature_id: None,
             pending_format_id: None,
+            pending_resolve_id: None,
             last_edit_version_seen: 0,
             last_edit_instant: None,
             dap: DapManager::new(),
@@ -461,8 +467,10 @@ impl CodingUnicorns {
 
         crate::launch_log::step("workspace and session restored");
 
-        app.terminals
-            .push(Terminal::new(&shell_override, app.workspace_path.as_deref()));
+        app.terminals.push(Terminal::new(
+            &shell_override,
+            app.workspace_path.as_deref(),
+        ));
 
         if !app.config.tour_seen {
             app.tour.start();
@@ -977,9 +985,11 @@ impl eframe::App for CodingUnicorns {
                         let suggestions = items
                             .into_iter()
                             .map(|i| crate::editor::autocomplete::Suggestion {
-                                label: i.label,
-                                kind: Some(i.kind),
-                                match_indices: vec![],
+                                label: i.label.clone(),
+                                kind: Some(i.kind.clone()),
+                                detail: i.detail.clone(),
+                                lsp: Some(Box::new(i)),
+                                ..Default::default()
                             })
                             .collect();
                         self.editor.autocomplete.set_lsp_suggestions(suggestions);
@@ -1007,15 +1017,19 @@ impl eframe::App for CodingUnicorns {
                 } else if Some(id) == self.rename_pending_id {
                     let edits = LspClient::apply_rename(&response);
                     if !edits.is_empty() {
-                        self.apply_rename_edits(edits);
+                        self.apply_workspace_edit(edits);
                     }
                     self.rename_pending_id = None;
                 } else if lsp_ops::PendingLsp::answers(&self.pending_code_actions_id, &ext, id) {
                     self.code_actions = LspClient::parse_code_actions(&response);
                     self.pending_code_actions_id = None;
                     // Only pop the menu when the user explicitly asked (Ctrl+.), never on its own.
-                    if self.code_actions_show_pending && !self.code_actions.is_empty() {
-                        self.show_code_actions_menu = true;
+                    if self.code_actions_show_pending {
+                        if self.code_actions.is_empty() {
+                            self.toast("No quick fix or refactoring here.");
+                        } else {
+                            self.show_code_actions_menu = true;
+                        }
                     }
                     self.code_actions_show_pending = false;
                 } else if lsp_ops::PendingLsp::answers(&self.pending_signature_id, &ext, id) {
@@ -1025,6 +1039,10 @@ impl eframe::App for CodingUnicorns {
                 } else if lsp_ops::PendingLsp::answers(&self.pending_format_id, &ext, id) {
                     self.pending_format_id = None;
                     let edits = LspClient::parse_text_edits(&response);
+                    self.editor.apply_text_edits(edits);
+                } else if lsp_ops::PendingLsp::answers(&self.pending_resolve_id, &ext, id) {
+                    self.pending_resolve_id = None;
+                    let edits = LspClient::parse_resolved_completion(&response);
                     self.editor.apply_text_edits(edits);
                 }
             }
@@ -1052,6 +1070,17 @@ impl eframe::App for CodingUnicorns {
                 self.notify_lsp_change(&path, &content, version);
                 self.last_lsp_content_version = version;
             }
+        }
+        // After didChange, so the server has the text that was written.
+        if self.editor.save_count != self.last_lsp_save_count {
+            self.last_lsp_save_count = self.editor.save_count;
+            if let Some(path) = self.editor.current_path.clone() {
+                self.notify_lsp_saved(&path);
+            }
+        }
+        // A completion that brings its `use`: add it, or ask the server for it.
+        if let Some(item) = self.editor.accepted_completion.take() {
+            self.complete_additional_edits(item);
         }
 
         // Update diagnostics for the current file.
@@ -1255,15 +1284,27 @@ impl eframe::App for CodingUnicorns {
         if self.show_code_actions_menu && !self.code_actions.is_empty() {
             let actions = self.code_actions.clone();
             let mut close = false;
+            let mut chosen = None;
             egui::Window::new("Code Actions")
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
-                    for action in &actions {
-                        if ui.button(&action.title).clicked() {
-                            close = true;
+                    for (i, action) in actions.iter().enumerate() {
+                        // The server's preferred fix (listed first) is marked.
+                        let title = if action.is_preferred {
+                            format!("★ {}", action.title)
+                        } else {
+                            action.title.clone()
+                        };
+                        if ui.button(title).clicked() {
+                            chosen = Some(i);
                         }
+                    }
+                    // Enter takes the first one (consumed: the editor drawn
+                    // after this must not get a newline).
+                    if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
+                        chosen = chosen.or(Some(0));
                     }
                     if ui.button("Cancel").clicked()
                         || ui.input(|i| i.key_pressed(egui::Key::Escape))
@@ -1271,6 +1312,10 @@ impl eframe::App for CodingUnicorns {
                         close = true;
                     }
                 });
+            if let Some(action) = chosen.and_then(|i| actions.into_iter().nth(i)) {
+                self.apply_code_action(action);
+                close = true;
+            }
             if close {
                 self.show_code_actions_menu = false;
             }
