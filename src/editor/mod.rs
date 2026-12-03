@@ -152,6 +152,21 @@ fn append_with_inlays(
 }
 
 /// Pixel width of the first `cols` chars of `line`.
+/// Characters in one indent level: `size` spaces, or a single tab.
+fn indent_unit_chars(spaces: bool, size: usize) -> usize {
+    if spaces {
+        size.max(1)
+    } else {
+        1
+    }
+}
+
+/// Whole indent levels in `line`'s leading spaces (or tabs).
+fn indent_levels(line: &str, spaces: bool, unit: usize) -> usize {
+    let indent = if spaces { ' ' } else { '\t' };
+    line.chars().take_while(|&c| c == indent).count() / unit.max(1)
+}
+
 fn prefix_width(
     ui: &egui::Ui,
     line: &str,
@@ -3395,20 +3410,15 @@ impl Editor {
 
                     // Indent guides
                     {
-                        let ind_size = self.detected_indent_size.max(1);
-                        let leading = if self.detected_indent_spaces {
-                            line.chars().take_while(|&c| c == ' ').count()
-                        } else {
-                            line.chars().take_while(|&c| c == '\t').count() * ind_size
-                        };
-                        let guides = leading / ind_size;
+                        let unit = indent_unit_chars(
+                            self.detected_indent_spaces,
+                            self.detected_indent_size,
+                        );
+                        let guides = indent_levels(&line, self.detected_indent_spaces, unit);
                         for g in 1..=guides {
-                            // Nudge guides half a character to the left so they sit at
-                            // the indent boundary rather than under the first glyph.
-                            let gx = x_start + (g * ind_size) as f32 * char_width
-                                - self.scroll_offset.x
-                                - char_width * 0.5
-                                - 2.0;
+                            // At the start of indent level `g`, measured like the text
+                            // itself: under the first glyph of the enclosing line.
+                            let gx = text_origin + col_x((g - 1) * unit, true) + 0.5;
                             // clamp to visible text area
                             if gx < x_start || gx > rect.max.x {
                                 continue;

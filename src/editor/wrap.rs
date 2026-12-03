@@ -406,14 +406,11 @@ impl Editor {
         }
 
         // Indent guides (first visual row only — continuation rows aren't indented)
-        let ind_size = self.detected_indent_size.max(1);
-        let leading = if self.detected_indent_spaces {
-            chars.iter().take_while(|&&c| c == ' ').count()
-        } else {
-            chars.iter().take_while(|&&c| c == '\t').count() * ind_size
-        };
-        for g in 1..=leading / ind_size {
-            let gx = p.x_start + (g * ind_size) as f32 * p.char_width - p.char_width * 0.5 - 2.0;
+        let unit = super::indent_unit_chars(self.detected_indent_spaces, self.detected_indent_size);
+        let levels = super::indent_levels(line, self.detected_indent_spaces, unit);
+        for g in 1..=levels {
+            // At the start of indent level `g`, where the text is drawn.
+            let gx = caret((g - 1) * unit).x + 0.5;
             if gx < p.x_start || gx > p.rect.max.x {
                 continue;
             }
@@ -541,6 +538,19 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn indent_levels_count_whole_units_of_spaces_or_tabs() {
+        use super::super::{indent_levels, indent_unit_chars};
+        assert_eq!(indent_unit_chars(true, 4), 4);
+        assert_eq!(indent_unit_chars(true, 0), 1);
+        assert_eq!(indent_unit_chars(false, 8), 1, "one tab per level");
+        assert_eq!(indent_levels("        x", true, 4), 2);
+        assert_eq!(indent_levels("      x", true, 4), 1, "partial level ignored");
+        assert_eq!(indent_levels("\t\t\tx", false, 1), 3);
+        assert_eq!(indent_levels("\t  x", true, 2), 0, "tabs don't count as spaces");
+        assert_eq!(indent_levels("x", true, 4), 0);
+    }
 
     #[test]
     fn moving_the_caret_restarts_the_blink_visible() {
