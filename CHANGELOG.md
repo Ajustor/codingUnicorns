@@ -8,6 +8,14 @@ translation, [`CHANGELOG.fr.md`](CHANGELOG.fr.md), is kept in step with it.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.27.1] - 2026-12-03
+
+### Fixed
+
+- The terminal cursor is visible again when text follows it, such as a right-aligned prompt.
+- The terminal shows the icons of shell prompts (oh-my-posh, starship…) using a Nerd Font installed on your machine.
+- Indent guides line up with the text: each one sits at the start of its indent level, under the first letter of the enclosing line, tabs included.
+
 ## [0.27.0] - 2026-12-03
 
 ### Added
