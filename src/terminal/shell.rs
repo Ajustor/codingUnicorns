@@ -1,5 +1,7 @@
-/// Standard args for PowerShell in an embedded terminal.
-const PS_ARGS: &[&str] = &["-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass"];
+/// Standard args for PowerShell in an embedded terminal. The user's `$PROFILE`
+/// is loaded (prompt, aliases, modules), like in their own terminal; `Bypass`
+/// lets it run where the execution policy would otherwise block scripts.
+const PS_ARGS: &[&str] = &["-NoLogo", "-ExecutionPolicy", "Bypass"];
 
 /// A shell candidate with its path, arguments, and a human-readable name.
 struct ShellCandidate {
@@ -12,13 +14,7 @@ struct ShellCandidate {
 /// Otherwise, dynamically discovers installed shells and picks the first that exists.
 pub(super) fn resolve_shell(user_shell: &str) -> (String, Vec<String>) {
     if !user_shell.is_empty() {
-        let lower = user_shell.to_lowercase();
-        let args = if lower.contains("pwsh") || lower.contains("powershell") {
-            PS_ARGS.iter().map(|s| s.to_string()).collect()
-        } else {
-            vec![]
-        };
-        return (user_shell.to_string(), args);
+        return (user_shell.to_string(), user_shell_args(user_shell));
     }
 
     let candidates = discover_shells();
@@ -50,6 +46,23 @@ pub fn list_available_shells() -> Vec<(String, String)> {
             (name, c.path)
         })
         .collect()
+}
+
+/// Args for a shell set in Settings, matching what auto-detection passes so the
+/// user's profile is loaded either way: PowerShell's standard args, a login
+/// shell for bash / zsh / fish (`~/.bash_profile`, `~/.zprofile`…).
+fn user_shell_args(user_shell: &str) -> Vec<String> {
+    let lower = user_shell.to_lowercase();
+    if lower.contains("pwsh") || lower.contains("powershell") {
+        return ps_args();
+    }
+    // Split on both separators: a Windows path is set the same way everywhere.
+    let file = lower.rsplit(['/', '\\']).next().unwrap_or_default();
+    match file.strip_suffix(".exe").unwrap_or(file) {
+        "bash" => vec!["--login".to_string()],
+        "zsh" | "fish" => vec!["-l".to_string()],
+        _ => vec![],
+    }
 }
 
 fn ps_args() -> Vec<String> {
@@ -238,21 +251,36 @@ mod tests {
     }
 
     #[test]
-    fn user_non_powershell_gets_no_args() {
+    fn user_login_shells_load_their_profile() {
         let (path, args) = resolve_shell("/usr/bin/fish");
         assert_eq!(path, "/usr/bin/fish");
-        assert!(args.is_empty());
-        let (path, args) = resolve_shell("cmd.exe");
-        assert_eq!(path, "cmd.exe");
-        assert!(args.is_empty());
+        assert_eq!(args, vec!["-l"]);
+        assert_eq!(resolve_shell("/bin/zsh").1, vec!["-l"]);
+        assert_eq!(
+            resolve_shell(r"C:\Program Files\Git\bin\BASH.EXE").1,
+            vec!["--login"]
+        );
+    }
+
+    #[test]
+    fn user_other_shells_get_no_args() {
+        for sh in ["cmd.exe", "nu", "wsl.exe", "/usr/bin/bashful"] {
+            let (path, args) = resolve_shell(sh);
+            assert_eq!(path, sh);
+            assert!(args.is_empty(), "{sh}: {args:?}");
+        }
     }
 
     #[test]
     fn ps_args_match_constant() {
-        assert_eq!(
-            ps_args(),
-            vec!["-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass"]
-        );
+        assert_eq!(ps_args(), vec!["-NoLogo", "-ExecutionPolicy", "Bypass"]);
+    }
+
+    #[test]
+    fn powershell_loads_the_user_profile() {
+        for (_, args) in [resolve_shell("pwsh"), resolve_shell("powershell.exe")] {
+            assert!(!args.iter().any(|a| a.eq_ignore_ascii_case("-NoProfile")));
+        }
     }
 
     #[test]
