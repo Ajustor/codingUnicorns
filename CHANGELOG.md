@@ -8,6 +8,13 @@ translation, [`CHANGELOG.fr.md`](CHANGELOG.fr.md), is kept in step with it.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.26.8] - 2026-12-03
+
+### Fixed
+
+- The terminal follows new output to the bottom again, unless you scrolled up to read the history.
+- The terminal no longer slows down once it holds a long history (10 000 lines).
+
 ## [0.26.7] - 2026-12-03
 
 ### Fixed

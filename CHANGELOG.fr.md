@@ -8,6 +8,13 @@ de mise à jour de l'application : les deux fichiers évoluent ensemble.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les
 numéros de version suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [0.26.8] - 2026-12-03
+
+### Corrections
+
+- Le terminal suit de nouveau la sortie jusqu'en bas, sauf si vous êtes remonté dans l'historique.
+- Le terminal ne ralentit plus une fois qu'il contient un long historique (10 000 lignes).
+
 ## [0.26.7] - 2026-12-03
 
 ### Corrections
