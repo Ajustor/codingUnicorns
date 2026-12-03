@@ -474,6 +474,8 @@ pub struct Editor {
     // ── Cursor blink ────────────────────────────────────────────────────────
     /// Epoch-ms of the last cursor movement / keypress, used to reset blink.
     cursor_blink_epoch: std::time::Instant,
+    /// Caret position the blink last saw: a move restarts the blink visible.
+    blink_cursor_pos: (usize, usize),
     // ── Word highlighting ───────────────────────────────────────────────
     /// Visible occurrences of the word under the caret or selected: (row,
     /// col_start, col_end).
@@ -589,6 +591,7 @@ impl Editor {
             format_request_pending: false,
             wrap: wrap::WrapLayout::default(),
             cursor_blink_epoch: std::time::Instant::now(),
+            blink_cursor_pos: (0, 0),
             word_occurrences: vec![],
             word_occurrences_version: -1,
             word_occurrences_range: (0, 0),
@@ -3340,28 +3343,17 @@ impl Editor {
                     if line_idx == cur_row {
                         // Cursor: measure actual pixel offset of char col in the line
                         let cx = text_origin + col_x(cur_col, false);
-                        // Blink: 530ms on / 530ms off, reset on any input event.
-                        let blink_ms = self.cursor_blink_epoch.elapsed().as_millis() % 1060;
-                        let cursor_visible = blink_ms < 530;
                         // No caret (nor blink repaints) while another widget has
                         // the focus.
                         if self.has_focus {
+                            let (cursor_visible, next_transition) = self.caret_blink();
                             if cursor_visible {
                                 text_painter.line_segment(
                                     [egui::pos2(cx, y), egui::pos2(cx, y + line_height)],
                                     egui::Stroke::new(2.0_f32, cursor_color),
                                 );
                             }
-                            // Request repaint at the next blink transition.
-                            let next_transition = if cursor_visible {
-                                530 - blink_ms
-                            } else {
-                                1060 - blink_ms
-                            };
-                            ui.ctx()
-                                .request_repaint_after(std::time::Duration::from_millis(
-                                    next_transition as u64 + 1,
-                                ));
+                            ui.ctx().request_repaint_after(next_transition);
                         }
                         // Update autocomplete popup anchor for this frame.
                         self.autocomplete.cursor_screen_pos = egui::pos2(cx, y + line_height);

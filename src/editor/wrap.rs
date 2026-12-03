@@ -168,7 +168,25 @@ impl WrapLayout {
     }
 }
 
+/// Caret blink half-period: as long visible as hidden.
+const BLINK_HALF_MS: u128 = 530;
+
 impl Editor {
+    /// Whether the caret is in its visible blink phase, and how long until the
+    /// phase changes. Any move of the caret (arrows, Home/End, a click…)
+    /// restarts the blink visible, so it never lands on a hidden phase.
+    pub(super) fn caret_blink(&mut self) -> (bool, std::time::Duration) {
+        let pos = self.cursor.position();
+        if pos != self.blink_cursor_pos {
+            self.blink_cursor_pos = pos;
+            self.cursor_blink_epoch = std::time::Instant::now();
+        }
+        let ms = self.cursor_blink_epoch.elapsed().as_millis() % (2 * BLINK_HALF_MS);
+        let visible = ms < BLINK_HALF_MS;
+        let left = if visible { BLINK_HALF_MS } else { 2 * BLINK_HALF_MS } - ms;
+        (visible, std::time::Duration::from_millis(left as u64 + 1))
+    }
+
     /// Visual row (and column within it) where buffer position (row, col) is
     /// drawn. Without word wrap this is the identity.
     pub(super) fn visual_pos(&self, row: usize, col: usize) -> (usize, usize) {
@@ -359,25 +377,16 @@ impl Editor {
         let (cur_row, cur_col) = self.cursor.position();
         if line_idx == cur_row {
             let c = caret(cur_col);
-            let blink_ms = self.cursor_blink_epoch.elapsed().as_millis() % 1060;
-            let cursor_visible = blink_ms < 530;
             // No caret (nor blink repaints) while another widget has the focus.
             if self.has_focus {
+                let (cursor_visible, next_transition) = self.caret_blink();
                 if cursor_visible {
                     p.painter.line_segment(
                         [c, egui::pos2(c.x, c.y + lh)],
                         egui::Stroke::new(2.0_f32, p.cursor_color),
                     );
                 }
-                let next_transition = if cursor_visible {
-                    530 - blink_ms
-                } else {
-                    1060 - blink_ms
-                };
-                ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_millis(
-                        next_transition as u64 + 1,
-                    ));
+                ui.ctx().request_repaint_after(next_transition);
             }
             self.autocomplete.cursor_screen_pos = egui::pos2(c.x, c.y + lh);
         }
@@ -528,6 +537,24 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moving_the_caret_restarts_the_blink_visible() {
+        let mut ed = Editor::new();
+        ed.set_content("hello\nworld".into(), None);
+        let (visible, _) = ed.caret_blink();
+        assert!(visible, "visible right after opening");
+        // Put the blink in its hidden phase.
+        ed.cursor_blink_epoch -= std::time::Duration::from_millis(BLINK_HALF_MS as u64 + 100);
+        let (visible, next) = ed.caret_blink();
+        assert!(!visible, "hidden phase");
+        assert!(next <= std::time::Duration::from_millis(BLINK_HALF_MS as u64 - 99));
+        // An arrow key / click moves the caret: shown again at once.
+        ed.cursor.set_position(1, 2);
+        let (visible, next) = ed.caret_blink();
+        assert!(visible, "a move shows the caret");
+        assert!(next > std::time::Duration::from_millis(BLINK_HALF_MS as u64 - 50));
+    }
 
     fn starts(s: &str, cols: usize) -> Vec<usize> {
         wrap_starts(&s.chars().collect::<Vec<_>>(), cols)
