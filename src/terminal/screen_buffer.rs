@@ -1,5 +1,6 @@
 use super::colors::{ansi_color, color_256};
 use egui::Color32;
+use std::collections::VecDeque;
 
 pub(super) const DEFAULT_FG: Color32 = Color32::from_rgb(212, 212, 212);
 
@@ -33,8 +34,10 @@ impl Default for Cell {
 pub(super) struct ScreenBuffer {
     /// Visible rows — fixed to terminal dimensions.
     pub(super) rows: Vec<Vec<Cell>>,
-    /// Lines that have scrolled off the top.
-    pub(super) scrollback: Vec<Vec<Cell>>,
+    /// Lines that have scrolled off the top, oldest first. A deque: once full,
+    /// every new line drops the oldest, which a `Vec` pays for by shifting all
+    /// 10 000 lines.
+    pub(super) scrollback: VecDeque<Vec<Cell>>,
     pub(super) cursor_row: usize,
     pub(super) cursor_col: usize,
     pub(super) cols: usize,
@@ -49,7 +52,7 @@ impl ScreenBuffer {
     pub(super) fn new(cols: usize, rows: usize) -> Self {
         Self {
             rows: (0..rows).map(|_| vec![Cell::default(); cols]).collect(),
-            scrollback: Vec::new(),
+            scrollback: VecDeque::new(),
             cursor_row: 0,
             cursor_col: 0,
             cols,
@@ -83,13 +86,9 @@ impl ScreenBuffer {
                 self.rows.pop();
             } else {
                 let top = self.rows.remove(0);
-                self.scrollback.push(top);
+                self.push_scrollback(top);
                 self.cursor_row = self.cursor_row.saturating_sub(1);
             }
-        }
-        if self.scrollback.len() > self.max_scrollback {
-            let excess = self.scrollback.len() - self.max_scrollback;
-            self.scrollback.drain(0..excess);
         }
         while self.rows.len() < rows {
             self.rows.push(vec![Cell::default(); cols]);
@@ -129,16 +128,20 @@ impl ScreenBuffer {
         }
         if self.cursor_row + 1 >= self.term_rows {
             let top = self.rows.remove(0);
-            self.scrollback.push(top);
-            if self.scrollback.len() > self.max_scrollback {
-                let excess = self.scrollback.len() - self.max_scrollback;
-                self.scrollback.drain(0..excess);
-            }
+            self.push_scrollback(top);
             self.rows.push(vec![Cell::default(); self.cols]);
             // Keep cursor_row in bounds after scroll.
             self.cursor_row = self.cursor_row.min(self.rows.len().saturating_sub(1));
         } else {
             self.cursor_row += 1;
+        }
+    }
+
+    /// Append a line to the scrollback, dropping the oldest beyond the limit.
+    fn push_scrollback(&mut self, line: Vec<Cell>) {
+        self.scrollback.push_back(line);
+        while self.scrollback.len() > self.max_scrollback {
+            self.scrollback.pop_front();
         }
     }
 

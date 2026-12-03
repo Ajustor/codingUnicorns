@@ -56,9 +56,6 @@ pub struct Terminal {
     master: Option<Box<dyn MasterPty + Send>>,
     /// Last (rows, cols) applied to the PTY and screen buffer.
     grid_size: (u16, u16),
-    /// Set to true when new output arrives — keeps the view pinned to the bottom
-    /// if it already was there (the user may have scrolled up to read history).
-    needs_scroll: bool,
     /// Force the view back to the bottom on the next frame, even when the user
     /// scrolled into the scrollback (set on keyboard input / paste).
     snap_to_bottom: bool,
@@ -88,7 +85,6 @@ impl Terminal {
             _child: child,
             master,
             grid_size: (INITIAL_ROWS, INITIAL_COLS),
-            needs_scroll: true,
             snap_to_bottom: false,
             focused,
             selection: None,
@@ -256,17 +252,12 @@ Is it installed and on PATH?
     }
 
     pub fn update(&mut self) {
-        let mut got_bytes = false;
         if let Some(rx) = &self.rx {
             while let Ok(chunk) = rx.try_recv() {
                 for byte in chunk {
                     self.parser.advance(&mut self.performer, byte);
                 }
-                got_bytes = true;
             }
-        }
-        if got_bytes {
-            self.needs_scroll = true;
         }
         // Reply to any terminal queries the shell/ConPTY emitted (e.g. the `ESC[6n`
         // cursor-position request). Without this the shell stalls and never prompts.
@@ -289,7 +280,6 @@ Is it installed and on PATH?
 
     /// Signals the terminal to scroll to the bottom on the next render frame.
     pub fn scroll_to_bottom(&mut self) {
-        self.needs_scroll = true;
         self.snap_to_bottom = true;
     }
 
@@ -420,9 +410,6 @@ Is it installed and on PATH?
             config.theme.foreground[2],
         );
 
-        let scroll_to_bottom = self.needs_scroll;
-        self.needs_scroll = false;
-
         let content_width = (ui.available_width() - 16.0).max(1.0);
 
         let term_rect = ui.available_rect_before_wrap();
@@ -468,7 +455,11 @@ Is it installed and on PATH?
                     .id_salt("term_scroll")
                     // Dragging selects text instead of scrolling.
                     .drag_to_scroll(false)
-                    .stick_to_bottom(scroll_to_bottom)
+                    // Always on: egui then follows new output while the view is at
+                    // the bottom, and stops once the user scrolls up. Enabling it
+                    // only on frames with output let idle frames (while the output
+                    // was shorter than the panel) drop the "at the bottom" state.
+                    .stick_to_bottom(true)
                     .show(ui, |ui| {
                         ui.style_mut().spacing.item_spacing.y = 0.0;
 
@@ -854,7 +845,6 @@ mod tests {
             _child: None,
             master: None,
             grid_size: (INITIAL_ROWS, INITIAL_COLS),
-            needs_scroll: false,
             snap_to_bottom: false,
             focused: false,
             selection: None,
@@ -872,7 +862,7 @@ mod tests {
     }
 
     #[test]
-    fn update_parses_pending_chunks_and_requests_scroll() {
+    fn update_parses_pending_chunks() {
         let (mut t, tx, _out) = fake_terminal();
         tx.send(b"hel".to_vec()).unwrap();
         tx.send(b"lo\r\n\xc3".to_vec()).unwrap();
@@ -880,14 +870,12 @@ mod tests {
         t.update();
         assert_eq!(row_text(&t, 0), "hello");
         assert_eq!(row_text(&t, 1), "é!");
-        assert!(t.needs_scroll);
     }
 
     #[test]
-    fn update_without_data_does_not_request_scroll() {
+    fn update_without_data_writes_nothing() {
         let (mut t, _tx, out) = fake_terminal();
         t.update();
-        assert!(!t.needs_scroll);
         assert!(out.take().is_empty());
     }
 
@@ -917,7 +905,7 @@ mod tests {
         let (mut t, _tx, _out) = fake_terminal();
         t.rx = None;
         t.update();
-        assert!(!t.needs_scroll);
+        assert!(t.performer.buf.scrollback.is_empty());
     }
 
     #[test]
@@ -933,7 +921,6 @@ mod tests {
     fn scroll_to_bottom_sets_flag() {
         let (mut t, _tx, _out) = fake_terminal();
         t.scroll_to_bottom();
-        assert!(t.needs_scroll);
         assert!(t.snap_to_bottom);
     }
 
@@ -986,6 +973,59 @@ mod tests {
         assert!(t.snap_to_bottom, "typing requests a snap");
         assert_eq!(top_line(&mut t), bottom_top, "back at the bottom");
         assert!(!t.snap_to_bottom);
+    }
+
+    /// Which line is at the top of the view: double-click there and read the
+    /// selected line (after letting time pass so clicks don't chain).
+    fn top_line(
+        ctx: &egui::Context,
+        t: &mut Terminal,
+        cell: &impl Fn(usize, usize) -> egui::Pos2,
+    ) -> usize {
+        let none = egui::Modifiers::NONE;
+        for _ in 0..30 {
+            run_frame_in(ctx, t, vec![], none);
+        }
+        let primary = egui::PointerButton::Primary;
+        run_frame_in(ctx, t, click_at(cell(0, 0), primary), none);
+        run_frame_in(ctx, t, click_at(cell(0, 0), primary), none);
+        t.selection
+            .take()
+            .expect("double-click selects")
+            .anchor
+            .line
+    }
+
+    #[test]
+    fn output_after_idle_frames_follows_the_bottom() {
+        let ctx = egui::Context::default();
+        let (mut t, tx, _out, cell) = shown_terminal_tx(&ctx, "prompt> ");
+        // Idle repaints while the output is shorter than the panel.
+        for _ in 0..5 {
+            run_frame_in(&ctx, &mut t, vec![], egui::Modifiers::NONE);
+        }
+        let lines: String = (0..300).map(|i| format!("line {i}\r\n")).collect();
+        tx.send(lines.into_bytes()).unwrap();
+        let top = top_line(&ctx, &mut t, &cell);
+        assert!(top > 200, "view follows new output to the bottom ({top})");
+    }
+
+    #[test]
+    fn output_does_not_pull_the_view_down_while_reading_history() {
+        let ctx = egui::Context::default();
+        let lines: String = (0..300).map(|i| format!("line {i}\r\n")).collect();
+        let (mut t, tx, _out, cell) = shown_terminal_tx(&ctx, &lines);
+        let wheel = vec![
+            egui::Event::PointerMoved(egui::pos2(300.0, 300.0)),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, 100_000.0),
+                modifiers: egui::Modifiers::NONE,
+            },
+        ];
+        run_frame_in(&ctx, &mut t, wheel, egui::Modifiers::NONE);
+        tx.send(b"more\r\n".to_vec()).unwrap();
+        assert_eq!(top_line(&ctx, &mut t, &cell), 0, "stays in the scrollback");
     }
 
     fn key(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
@@ -1156,6 +1196,20 @@ mod tests {
         ctx: &egui::Context,
         text: &str,
     ) -> (Terminal, Shared, impl Fn(usize, usize) -> egui::Pos2) {
+        let (t, _tx, out, cell) = shown_terminal_tx(ctx, text);
+        (t, out, cell)
+    }
+
+    /// [`shown_terminal`], also returning the sender that feeds it output.
+    fn shown_terminal_tx(
+        ctx: &egui::Context,
+        text: &str,
+    ) -> (
+        Terminal,
+        Sender<Vec<u8>>,
+        Shared,
+        impl Fn(usize, usize) -> egui::Pos2,
+    ) {
         let (mut t, tx, out) = fake_terminal();
         tx.send(text.as_bytes().to_vec()).unwrap();
         run_frame_in(ctx, &mut t, vec![], egui::Modifiers::NONE);
@@ -1169,7 +1223,7 @@ mod tests {
                     (line as f32 + 0.5) * LINE_HEIGHT,
                 )
         };
-        (t, out, cell)
+        (t, tx, out, cell)
     }
 
     fn drag(ctx: &egui::Context, t: &mut Terminal, from: egui::Pos2, to: egui::Pos2) {
@@ -1481,7 +1535,7 @@ mod tests {
     }
 
     #[test]
-    fn rendering_consumes_scroll_flag_and_handles_rich_content() {
+    fn rendering_handles_rich_content() {
         let (mut t, tx, _out) = fake_terminal();
         let mut data = Vec::new();
         for i in 0..60 {
@@ -1493,7 +1547,6 @@ mod tests {
         tx.send(data).unwrap();
         t.focused = true;
         run_frame(&mut t, vec![]);
-        assert!(!t.needs_scroll, "scroll request consumed by the frame");
         assert!(!t.performer.buf.scrollback.is_empty());
         // Render again with the cursor at column 0 on a blank screen.
         t.performer.buf.erase_display(2);
