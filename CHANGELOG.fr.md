@@ -8,6 +8,12 @@ de mise à jour de l'application : les deux fichiers évoluent ensemble.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les
 numéros de version suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [0.26.7] - 2026-12-03
+
+### Corrections
+
+- Un nouveau terminal s'ouvre dans le dossier du workspace au lieu du dossier par défaut.
+
 ## [0.26.6] - 2026-12-01
 
 ### Corrections

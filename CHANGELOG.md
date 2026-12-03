@@ -8,6 +8,12 @@ translation, [`CHANGELOG.fr.md`](CHANGELOG.fr.md), is kept in step with it.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.26.7] - 2026-12-03
+
+### Fixed
+
+- A new terminal opens in the workspace folder instead of the default directory.
+
 ## [0.26.6] - 2026-12-01
 
 ### Fixed
