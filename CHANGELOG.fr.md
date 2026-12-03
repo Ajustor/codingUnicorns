@@ -8,6 +8,13 @@ de mise à jour de l'application : les deux fichiers évoluent ensemble.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les
 numéros de version suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [0.26.9] - 2026-12-03
+
+### Corrections
+
+- Le terminal charge votre profil de shell : PowerShell exécute votre `$PROFILE`, et bash, zsh ou fish choisis dans les Réglages démarrent en shell de connexion, comme lorsqu'ils sont détectés automatiquement.
+- Le curseur de l'éditeur s'affiche dès qu'il bouge (flèches, Début/Fin, un clic) au lieu de rester parfois caché une demi-seconde.
+
 ## [0.26.8] - 2026-12-03
 
 ### Corrections

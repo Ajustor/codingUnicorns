@@ -8,6 +8,13 @@ translation, [`CHANGELOG.fr.md`](CHANGELOG.fr.md), is kept in step with it.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.26.9] - 2026-12-03
+
+### Fixed
+
+- The terminal loads your shell profile: PowerShell runs your `$PROFILE`, and bash, zsh or fish chosen in Settings start as login shells, as they do when detected automatically.
+- The editor caret shows as soon as it moves (arrow keys, Home/End, a click) instead of sometimes staying hidden for half a second.
+
 ## [0.26.8] - 2026-12-03
 
 ### Fixed
