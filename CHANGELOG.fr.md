@@ -8,6 +8,19 @@ de mise à jour de l'application : les deux fichiers évoluent ensemble.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les
 numéros de version suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [Unreleased]
+
+### Ajouts
+
+- Les corrections rapides s'appliquent : Ctrl+. liste les corrections et refactorisations du serveur de langage pour la ligne du curseur, comme *Import `std::collections::HashMap`* sur un nom qui n'est pas importé, et en choisir une (ou Entrée pour la première, marquée ★ quand le serveur la recommande) l'applique. Sur une ligne sans aucune, un message le signale.
+- Compléter un nom pas encore importé ajoute son `use` / `import` en haut du fichier, et la liste indique d'où il vient (`(use std::collections::BTreeSet)`).
+- Enregistrer un fichier prévient son serveur de langage : rust-analyzer lance alors `cargo check` (ou clippy) et affiche les erreurs et avertissements du compilateur.
+
+### Corrections
+
+- Compléter une méthode Rust insère son nom (`push`), et non le libellé de la liste (`push(…)`).
+- Les modifications du serveur de langage (renommage, formatage, correction rapide) laissent le curseur sur son texte, même quand une ligne est ajoutée au-dessus.
+
 ## [0.26.9] - 2026-12-03
 
 ### Corrections

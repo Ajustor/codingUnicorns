@@ -602,14 +602,14 @@ mod tests {
             .collect();
         keys.sort();
         let sep = std::path::MAIN_SEPARATOR;
-        assert_eq!(
-            keys,
-            vec![
-                "/w/lib=1".to_string(),
-                format!("/w/lib{sep}a.rs=2"),
-                "/w/other.rs=3".to_string()
-            ]
-        );
+        // Sorted the same way: `/` comes before `=`, `\` after it.
+        let mut expected = vec![
+            "/w/lib=1".to_string(),
+            format!("/w/lib{sep}a.rs=2"),
+            "/w/other.rs=3".to_string(),
+        ];
+        expected.sort();
+        assert_eq!(keys, expected);
     }
 
     #[test]

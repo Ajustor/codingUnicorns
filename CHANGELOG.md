@@ -8,6 +8,19 @@ translation, [`CHANGELOG.fr.md`](CHANGELOG.fr.md), is kept in step with it.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Quick fixes run: Ctrl+. lists the language server's fixes and refactorings for the cursor's line, such as *Import `std::collections::HashMap`* on a name that isn't imported, and picking one (or Enter for the first, marked ★ when the server recommends it) applies it. On a line without any, a message says so.
+- Completing a name that isn't imported yet adds its `use` / `import` at the top of the file, and the list shows where it comes from (`(use std::collections::BTreeSet)`).
+- Saving a file tells its language server, so rust-analyzer runs `cargo check` (or clippy) and shows the compiler's errors and warnings.
+
+### Fixed
+
+- Completing a Rust method inserts its name (`push`), not the list's label (`push(…)`).
+- Edits from the language server (rename, formatting, a quick fix) keep the cursor on the text it was on, even when a line is added above it.
+
 ## [0.26.9] - 2026-12-03
 
 ### Fixed

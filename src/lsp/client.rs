@@ -213,11 +213,24 @@ pub fn symbol_kind_name(kind: u64) -> &'static str {
     }
 }
 
+/// A text edit: start line, start column, end line, end column (characters),
+/// new text.
+pub type TextEdit = (u32, u32, u32, u32, String);
+
+/// The edits of a `WorkspaceEdit`, by file.
+pub type FileEdits = Vec<(PathBuf, Vec<TextEdit>)>;
+
 #[derive(Debug, Clone)]
 pub struct CodeAction {
     pub title: String,
     pub kind: Option<String>,
+    /// What applying it changes (empty when it is only a command).
+    pub edit: FileEdits,
+    /// Server command run after the edit.
     pub command: Option<String>,
+    pub arguments: Vec<Value>,
+    /// The server's pick among several fixes.
+    pub is_preferred: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -233,7 +246,14 @@ pub struct CompletionItem {
     pub label: String,
     pub detail: Option<String>,
     pub kind: String,
+    /// The text to insert in place of the word, when it isn't the label
+    /// (rust-analyzer labels `push(…)` and inserts `push`).
     pub insert_text: Option<String>,
+    /// Edits elsewhere in the file, such as the `use` of the name.
+    pub additional_edits: Vec<TextEdit>,
+    /// The item as the server sent it, when it fills in more on
+    /// `completionItem/resolve` (it carries `data` for that).
+    pub resolve: Option<Value>,
 }
 
 struct LspClientInner {
@@ -450,7 +470,29 @@ impl LspClient {
                     "general": { "positionEncodings": super::position::OFFERED },
                     "textDocument": {
                         "hover": { "contentFormat": ["plaintext", "markdown"] },
-                        "completion": { "completionItem": { "snippetSupport": false } },
+                        "completion": { "completionItem": {
+                            "snippetSupport": false,
+                            // The label stays the name (`HashMap`), its
+                            // path apart (`use std::collections::HashMap`).
+                            "labelDetailsSupport": true,
+                            // The `use` a completion adds comes when it is
+                            // accepted (`completionItem/resolve`): servers
+                            // such as rust-analyzer only then offer names
+                            // that are not imported yet.
+                            "resolveSupport": { "properties": ["additionalTextEdits"] }
+                        } },
+                        // Actions with their edit, applied by the editor
+                        // (an import, a quick fix).
+                        "codeAction": {
+                            "codeActionLiteralSupport": { "codeActionKind": { "valueSet": [
+                                "", "quickfix", "refactor", "refactor.extract",
+                                "refactor.inline", "refactor.rewrite", "source",
+                                "source.organizeImports"
+                            ] } },
+                            "isPreferredSupport": true
+                        },
+                        // rust-analyzer runs `cargo check` on save.
+                        "synchronization": { "didSave": true },
                         "publishDiagnostics": {}
                     },
                     "workspace": {
@@ -537,6 +579,17 @@ impl LspClient {
                 "textDocument": { "uri": uri, "version": version },
                 "contentChanges": [{ "text": content }]
             }
+        }));
+    }
+
+    /// Notify the server that a file was written to disk (servers such as
+    /// rust-analyzer then check the project).
+    pub fn did_save(&mut self, uri: &str) {
+        let Some(inner) = &mut self.inner else { return };
+        let _ = inner.transport.send(&json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didSave",
+            "params": { "textDocument": { "uri": uri } }
         }));
     }
 
@@ -861,11 +914,35 @@ impl LspClient {
                     15 => "Snippet",
                     _ => "Value",
                 };
+                let label = item["label"].as_str().unwrap_or("").to_string();
+                // `(use std::collections::HashMap)` before the type or signature.
+                let detail = [
+                    item["labelDetails"]["detail"].as_str(),
+                    item["labelDetails"]["description"]
+                        .as_str()
+                        .or(item["detail"].as_str()),
+                ]
+                .into_iter()
+                .flatten()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join("  ");
+                let insert_text = item["textEdit"]["newText"]
+                    .as_str()
+                    .or(item["insertText"].as_str())
+                    .filter(|t| *t != label)
+                    .map(str::to_string);
+                let additional_edits = Self::edits_of(&item["additionalTextEdits"]);
+                let resolve = (additional_edits.is_empty() && item.get("data").is_some())
+                    .then(|| item.clone());
                 completions.push(CompletionItem {
-                    label: item["label"].as_str().unwrap_or("").to_string(),
-                    detail: item["detail"].as_str().map(|s| s.to_string()),
+                    label,
+                    detail: (!detail.is_empty()).then_some(detail),
                     kind: kind.to_string(),
-                    insert_text: item["insertText"].as_str().map(|s| s.to_string()),
+                    insert_text,
+                    additional_edits,
+                    resolve,
                 });
             }
         }
@@ -981,49 +1058,27 @@ impl LspClient {
         self.request("textDocument/rename", Some(uri), params)
     }
 
-    /// Parse a rename response into a list of (file_path, edits).
-    /// Each edit is (line, start_col, end_col, new_text).
-    #[allow(clippy::type_complexity)]
-    pub fn apply_rename(
-        response: &Value,
-    ) -> Vec<(std::path::PathBuf, Vec<(u32, u32, u32, String)>)> {
-        let result = match response.get("result") {
-            Some(r) => r,
-            None => return vec![],
-        };
-        let changes = match result.get("changes") {
-            Some(c) if c.is_object() => c.as_object().unwrap(),
-            _ => return vec![],
-        };
-        let mut out = Vec::new();
-        for (uri, edits_val) in changes {
-            let path = uri_to_path(uri);
-            let mut file_edits = Vec::new();
-            if let Some(arr) = edits_val.as_array() {
-                for edit in arr {
-                    let line = edit["range"]["start"]["line"].as_u64().unwrap_or(0) as u32;
-                    let start_col =
-                        edit["range"]["start"]["character"].as_u64().unwrap_or(0) as u32;
-                    let end_col = edit["range"]["end"]["character"].as_u64().unwrap_or(0) as u32;
-                    let new_text = edit["newText"].as_str().unwrap_or("").to_string();
-                    file_edits.push((line, start_col, end_col, new_text));
-                }
-            }
-            out.push((path, file_edits));
-        }
-        out
+    /// Parse a rename response (a `WorkspaceEdit`) into its edits by file.
+    pub fn apply_rename(response: &Value) -> FileEdits {
+        response
+            .get("result")
+            .map(Self::parse_workspace_edit)
+            .unwrap_or_default()
     }
 
-    /// Request code actions. Returns the request id.
+    /// Request code actions for columns `start`..`end` of `line`, about the
+    /// diagnostics there. Returns the request id.
     pub fn request_code_actions(
         &mut self,
         uri: &str,
         line: u32,
-        character: u32,
+        (start, end): (u32, u32),
         diag_messages: &[String],
     ) -> u64 {
-        let position = self.position(uri, line, character);
-        let range = json!({ "start": position, "end": position });
+        let range = json!({
+            "start": self.position(uri, line, start),
+            "end": self.position(uri, line, end)
+        });
         let diagnostics_json: Vec<Value> = diag_messages
             .iter()
             .map(|msg| json!({ "range": range, "message": msg }))
@@ -1054,16 +1109,25 @@ impl LspClient {
                 continue;
             }
             let kind = item["kind"].as_str().map(|s| s.to_string());
-            let command = item["command"]["command"]
-                .as_str()
-                .or_else(|| item["command"].as_str())
-                .map(|s| s.to_string());
+            // A `CodeAction` (its `command` an object) or a bare `Command`.
+            let (command, arguments) = match item["command"].as_str() {
+                Some(c) => (Some(c), &item["arguments"]),
+                None => (
+                    item["command"]["command"].as_str(),
+                    &item["command"]["arguments"],
+                ),
+            };
             actions.push(CodeAction {
                 title,
                 kind,
-                command,
+                edit: Self::parse_workspace_edit(&item["edit"]),
+                command: command.map(str::to_string),
+                arguments: arguments.as_array().cloned().unwrap_or_default(),
+                is_preferred: item["isPreferred"].as_bool().unwrap_or(false),
             });
         }
+        // The server's pick first.
+        actions.sort_by_key(|a| !a.is_preferred);
         actions
     }
 
@@ -1088,8 +1152,59 @@ impl LspClient {
     }
 
     /// Parse a textEdit list from a formatting response into a Vec of (range, newText).
-    pub fn parse_text_edits(response: &Value) -> Vec<(u32, u32, u32, u32, String)> {
-        let Some(edits) = response.get("result").and_then(|r| r.as_array()) else {
+    pub fn parse_text_edits(response: &Value) -> Vec<TextEdit> {
+        response
+            .get("result")
+            .map(Self::edits_of)
+            .unwrap_or_default()
+    }
+
+    /// Ask the server to fill in a completion item it sent (`resolve`), such
+    /// as the `use` that brings its name in scope. Returns the request id.
+    pub fn request_resolve_completion(&mut self, uri: &str, item: Value) -> u64 {
+        self.request("completionItem/resolve", Some(uri), item)
+    }
+
+    /// The edits outside the inserted word of a resolved completion item.
+    pub fn parse_resolved_completion(response: &Value) -> Vec<TextEdit> {
+        response
+            .get("result")
+            .map(|r| Self::edits_of(&r["additionalTextEdits"]))
+            .unwrap_or_default()
+    }
+
+    /// The edits of a `WorkspaceEdit`, from its `documentChanges` (text
+    /// document edits; file creations and renames are skipped) or `changes`.
+    pub fn parse_workspace_edit(edit: &Value) -> FileEdits {
+        let mut out: FileEdits = Vec::new();
+        let mut add = |uri: &str, edits: &Value| {
+            let edits = Self::edits_of(edits);
+            if edits.is_empty() {
+                return;
+            }
+            let path = uri_to_path(uri);
+            match out.iter_mut().find(|(p, _)| *p == path) {
+                Some((_, e)) => e.extend(edits),
+                None => out.push((path, edits)),
+            }
+        };
+        if let Some(changes) = edit["documentChanges"].as_array() {
+            for change in changes {
+                if let Some(uri) = change["textDocument"]["uri"].as_str() {
+                    add(uri, &change["edits"]);
+                }
+            }
+        } else if let Some(changes) = edit["changes"].as_object() {
+            for (uri, edits) in changes {
+                add(uri, edits);
+            }
+        }
+        out
+    }
+
+    /// The well-formed `TextEdit`s of a JSON array.
+    fn edits_of(edits: &Value) -> Vec<TextEdit> {
+        let Some(edits) = edits.as_array() else {
             return vec![];
         };
         edits
@@ -1207,7 +1322,7 @@ mod tests {
         assert_eq!(c.request_document_symbols("u"), 0);
         assert_eq!(c.request_references("u", 0, 0), 0);
         assert_eq!(c.request_rename("u", 0, 0, "n"), 0);
-        assert_eq!(c.request_code_actions("u", 0, 0, &[]), 0);
+        assert_eq!(c.request_code_actions("u", 0, (0, 0), &[]), 0);
         assert_eq!(c.request_signature_help("u", 0, 0), 0);
         assert_eq!(c.request_formatting("u", 4, true), 0);
         assert!(c.poll().is_empty());
@@ -1249,7 +1364,7 @@ mod tests {
             h.client.request_references("u", 7, 8),
             h.client.request_rename("u", 9, 10, "renamed"),
             h.client
-                .request_code_actions("u", 11, 12, &["unused".to_string()]),
+                .request_code_actions("u", 11, (12, 15), &["unused".to_string()]),
             h.client.request_signature_help("u", 13, 14),
             h.client.request_formatting("u", 2, false),
         ];
@@ -1284,7 +1399,8 @@ mod tests {
         let diags = &sent[6]["params"]["context"]["diagnostics"];
         assert_eq!(diags[0]["message"], "unused");
         assert_eq!(diags[0]["range"]["start"]["line"], 11);
-        assert_eq!(sent[6]["params"]["range"]["end"]["character"], 12);
+        assert_eq!(sent[6]["params"]["range"]["start"]["character"], 12);
+        assert_eq!(sent[6]["params"]["range"]["end"]["character"], 15);
         assert_eq!(
             sent[8]["params"]["options"],
             json!({"tabSize": 2, "insertSpaces": false})
@@ -1303,7 +1419,7 @@ mod tests {
         h.client.request_hover("file:///a.rs", 1, 13);
         h.client.request_hover("file:///a.rs", 0, 3);
         h.client
-            .request_code_actions("file:///a.rs", 1, 13, &["m".to_string()]);
+            .request_code_actions("file:///a.rs", 1, (13, 13), &["m".to_string()]);
         // A document the server wasn't sent: as is.
         h.client.request_hover("file:///b.rs", 1, 13);
         let sent = h.sent();
@@ -1882,7 +1998,9 @@ mod tests {
         ]}));
         assert_eq!(refs, vec![(PathBuf::from("/my dir/a.rs"), 3)]);
         let out = LspClient::apply_rename(&json!({"result": {"changes": {
-            "file:///my%20dir/b.rs": []
+            "file:///my%20dir/b.rs": [{"range": {"start": {"line": 0, "character": 0},
+                                                 "end": {"line": 0, "character": 1}},
+                                       "newText": "x"}]
         }}}));
         assert_eq!(out[0].0, PathBuf::from("/my dir/b.rs"));
     }
@@ -1944,6 +2062,69 @@ mod tests {
         assert_eq!(list[12].insert_text.as_deref(), Some("m()"));
         assert_eq!(list[13].label, "");
         assert_eq!(list[13].detail, None);
+    }
+
+    #[test]
+    fn completions_insert_their_edit_and_resolve_their_import() {
+        // As rust-analyzer sends them.
+        let items = json!([
+            {"label": "push", "labelDetails": {"detail": "(…)", "description": "fn(&mut self, T)"},
+             "textEdit": {"range": {"start": {"line": 0, "character": 2},
+                                    "end": {"line": 0, "character": 4}},
+                          "newText": "push"}},
+            {"label": "HashMap",
+             "labelDetails": {"detail": " (use std::collections::HashMap)",
+                              "description": "HashMap<K, V, S>"},
+             "textEdit": {"range": {"start": {"line": 3, "character": 4},
+                                    "end": {"line": 3, "character": 7}},
+                          "newText": "HashMap"},
+             "data": {"position": {}, "imports": [{"full_import_path": "std::collections::HashMap"}]}},
+            {"label": "len()", "insertText": "len",
+             "additionalTextEdits": [{"range": {"start": {"line": 0, "character": 0},
+                                                "end": {"line": 0, "character": 0}},
+                                      "newText": "use a::b;\n"}],
+             "data": {}}
+        ]);
+        let list = LspClient::parse_completions(&json!({"result": items}));
+        assert_eq!(list[0].insert_text, None, "the label is the text");
+        assert_eq!(list[0].detail.as_deref(), Some("(…)  fn(&mut self, T)"));
+        assert!(list[0].resolve.is_none(), "nothing to resolve without data");
+        assert_eq!(
+            list[1].detail.as_deref(),
+            Some("(use std::collections::HashMap)  HashMap<K, V, S>")
+        );
+        assert_eq!(list[1].resolve.as_ref().unwrap()["label"], "HashMap");
+        assert_eq!(list[2].insert_text.as_deref(), Some("len"));
+        assert_eq!(
+            list[2].additional_edits,
+            vec![(0, 0, 0, 0, "use a::b;\n".into())]
+        );
+        assert!(list[2].resolve.is_none(), "its import is already there");
+
+        let resolved = json!({"result": {"label": "HashMap", "additionalTextEdits": [
+            {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+             "newText": "use std::collections::HashMap;\n"}]}});
+        assert_eq!(
+            LspClient::parse_resolved_completion(&resolved),
+            vec![(0, 0, 0, 0, "use std::collections::HashMap;\n".into())]
+        );
+        assert!(LspClient::parse_resolved_completion(&json!({"error": {}})).is_empty());
+    }
+
+    #[test]
+    fn did_save_and_resolve_are_sent() {
+        let mut h = connected();
+        h.client.did_save("file:///a.rs");
+        let id = h
+            .client
+            .request_resolve_completion("file:///a.rs", json!({"label": "x", "data": 1}));
+        let sent = h.sent();
+        assert_eq!(sent[0]["method"], "textDocument/didSave");
+        assert!(sent[0].get("id").is_none());
+        assert_eq!(sent[0]["params"]["textDocument"]["uri"], "file:///a.rs");
+        assert_eq!(sent[1]["method"], "completionItem/resolve");
+        assert_eq!(sent[1]["id"], id);
+        assert_eq!(sent[1]["params"], json!({"label": "x", "data": 1}));
     }
 
     #[test]
@@ -2102,36 +2283,69 @@ mod tests {
             ],
             "file:///b.rs": "not-an-array"
         }}});
-        let mut out = LspClient::apply_rename(&resp);
-        out.sort_by(|a, b| a.0.cmp(&b.0));
-        assert_eq!(out.len(), 2);
+        // Malformed edits and files without edits are dropped.
+        let out = LspClient::apply_rename(&resp);
+        assert_eq!(out.len(), 1);
         assert_eq!(out[0].0, PathBuf::from("/a.rs"));
-        assert_eq!(
-            out[0].1,
-            vec![(1, 4, 7, "bar".to_string()), (0, 0, 0, String::new())]
-        );
-        assert!(out[1].1.is_empty());
+        assert_eq!(out[0].1, vec![(1, 4, 1, 7, "bar".to_string())]);
         assert!(LspClient::apply_rename(&json!({})).is_empty());
         assert!(LspClient::apply_rename(&json!({"result": {}})).is_empty());
         assert!(LspClient::apply_rename(&json!({"result": {"changes": []}})).is_empty());
     }
 
     #[test]
+    fn workspace_edits_read_document_changes_across_lines() {
+        let range = |l0, c0, l1, c1| json!({"start": {"line": l0, "character": c0}, "end": {"line": l1, "character": c1}});
+        let edit = json!({"documentChanges": [
+            {"textDocument": {"uri": "file:///a.rs", "version": 3},
+             "edits": [{"range": range(0, 0, 0, 0), "newText": "use std::fs;\n"}]},
+            {"kind": "create", "uri": "file:///new.rs"},
+            {"textDocument": {"uri": "file:///a.rs", "version": 3},
+             "edits": [{"range": range(2, 4, 4, 1), "newText": "x"}]}
+        ]});
+        let out = LspClient::parse_workspace_edit(&edit);
+        assert_eq!(out.len(), 1, "one file, the creation skipped");
+        assert_eq!(
+            out[0].1,
+            vec![
+                (0, 0, 0, 0, "use std::fs;\n".to_string()),
+                (2, 4, 4, 1, "x".to_string())
+            ]
+        );
+        assert!(LspClient::parse_workspace_edit(&Value::Null).is_empty());
+    }
+
+    #[test]
     fn parse_code_actions_variants() {
         let resp = json!({"result": [
-            {"title": "Fix it", "kind": "quickfix", "command": {"command": "do.fix"}},
-            {"title": "Legacy", "command": "legacy.cmd"},
+            {"title": "Fix it", "kind": "quickfix",
+             "command": {"command": "do.fix", "arguments": [1, "a"]}},
+            {"title": "Legacy", "command": "legacy.cmd", "arguments": [true]},
             {"title": "Plain"},
             {"title": ""},
-            {}
+            {},
+            {"title": "Import `std::collections::HashMap`", "kind": "quickfix",
+             "isPreferred": true,
+             "edit": {"changes": {"file:///a.rs": [
+                 {"range": {"start": {"line": 0, "character": 0},
+                            "end": {"line": 0, "character": 0}},
+                  "newText": "use std::collections::HashMap;\n\n"}]}}}
         ]});
         let acts = LspClient::parse_code_actions(&resp);
-        assert_eq!(acts.len(), 3);
-        assert_eq!(acts[0].kind.as_deref(), Some("quickfix"));
-        assert_eq!(acts[0].command.as_deref(), Some("do.fix"));
-        assert_eq!(acts[1].command.as_deref(), Some("legacy.cmd"));
-        assert_eq!(acts[2].kind, None);
-        assert_eq!(acts[2].command, None);
+        assert_eq!(acts.len(), 4);
+        // The preferred action comes first, the others keep their order.
+        assert_eq!(acts[0].title, "Import `std::collections::HashMap`");
+        assert_eq!(acts[0].edit[0].0, PathBuf::from("/a.rs"));
+        assert_eq!(acts[0].edit[0].1[0].4, "use std::collections::HashMap;\n\n");
+        assert_eq!(acts[0].command, None);
+        assert_eq!(acts[1].kind.as_deref(), Some("quickfix"));
+        assert_eq!(acts[1].command.as_deref(), Some("do.fix"));
+        assert_eq!(acts[1].arguments, vec![json!(1), json!("a")]);
+        assert_eq!(acts[2].command.as_deref(), Some("legacy.cmd"));
+        assert_eq!(acts[2].arguments, vec![json!(true)]);
+        assert_eq!(acts[3].kind, None);
+        assert_eq!(acts[3].command, None);
+        assert!(acts[3].edit.is_empty());
         assert!(LspClient::parse_code_actions(&json!({"result": null})).is_empty());
     }
 

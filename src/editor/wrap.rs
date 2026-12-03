@@ -183,7 +183,11 @@ impl Editor {
         }
         let ms = self.cursor_blink_epoch.elapsed().as_millis() % (2 * BLINK_HALF_MS);
         let visible = ms < BLINK_HALF_MS;
-        let left = if visible { BLINK_HALF_MS } else { 2 * BLINK_HALF_MS } - ms;
+        let left = if visible {
+            BLINK_HALF_MS
+        } else {
+            2 * BLINK_HALF_MS
+        } - ms;
         (visible, std::time::Duration::from_millis(left as u64 + 1))
     }
 

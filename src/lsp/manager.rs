@@ -212,6 +212,8 @@ mod tests {
                 detail: None,
                 kind: "Text".into(),
                 insert_text: None,
+                additional_edits: vec![],
+                resolve: None,
             });
         let other = LspTarget::Spawn {
             command: "other".into(),

@@ -11,9 +11,20 @@ impl Editor {
     }
 
     /// Replace the partial word at the cursor with the confirmed autocomplete suggestion.
+    /// A language server's item inserts its own text (`push` for `push(…)`)
+    /// and is handed to the app when it brings edits elsewhere (its `use`).
     pub(super) fn confirm_autocomplete(&mut self) {
-        if let Some(suggestion) = self.autocomplete.confirm() {
-            let suggestion = suggestion.to_owned();
+        if let Some(chosen) = self.autocomplete.confirm_suggestion() {
+            let lsp = chosen.lsp.as_deref().cloned();
+            let suggestion = lsp
+                .as_ref()
+                .and_then(|i| i.insert_text.clone())
+                .unwrap_or_else(|| chosen.label.clone());
+            if let Some(item) =
+                lsp.filter(|i| !i.additional_edits.is_empty() || i.resolve.is_some())
+            {
+                self.accepted_completion = Some(item);
+            }
             let (word_start, _) = self.current_word_at_cursor();
             let (row, col) = self.cursor.position();
             let start_idx = self.buffer.char_index(row, word_start);

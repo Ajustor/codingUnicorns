@@ -427,20 +427,22 @@ impl CodingUnicorns {
             .is_some_and(|c| c.is_connected)
     }
 
-    /// Apply rename edits from LSP: to the editor's buffer for the file it shows
-    /// (the server computed them on that text, unsaved changes included), to
-    /// the files on disk for the others.
-    #[allow(clippy::type_complexity)]
-    pub fn apply_rename_edits(&mut self, edits: Vec<(PathBuf, Vec<(u32, u32, u32, String)>)>) {
+    /// Apply a language server's workspace edit (a rename, a code action): to
+    /// the editor's buffer for the file it shows (the server computed them on
+    /// that text, unsaved changes included), to the files on disk for the others.
+    pub fn apply_workspace_edit(&mut self, edits: crate::lsp::client::FileEdits) {
         use crate::editor::text_format;
+        use crate::lsp::client::{normalized_path_key, path_to_uri};
+        // Servers spell paths their own way (`c:` for `C:` on Windows).
+        let shown = self
+            .editor
+            .current_path
+            .as_deref()
+            .map(|p| normalized_path_key(&path_to_uri(p)));
         for (path, file_edits) in edits {
-            if self.editor.current_path.as_deref() == Some(&path) {
+            if shown.as_deref() == Some(normalized_path_key(&path_to_uri(&path)).as_str()) {
                 // In memory, as one undo step; the user saves it like any edit.
-                let ranges = file_edits
-                    .into_iter()
-                    .map(|(line, sc, ec, text)| (line, sc, line, ec, text))
-                    .collect();
-                self.editor.apply_text_edits(ranges);
+                self.editor.apply_text_edits(file_edits);
                 continue;
             }
             let Ok((raw, lossy)) = text_format::read_text_file(&path) else {
@@ -451,30 +453,60 @@ impl CodingUnicorns {
                 log::warn!("rename: skipping non-UTF-8 file {}", path.display());
                 continue;
             }
-            {
-                // Edit LF-only text, then write back the file's own line ending and BOM.
-                // `split` (not `lines`) keeps a trailing newline.
-                let (content, format) = text_format::normalize(raw);
-                let mut lines: Vec<String> = content.split('\n').map(str::to_string).collect();
-                // Sort edits in reverse order so positions stay valid
-                let mut sorted_edits = file_edits.clone();
-                sorted_edits.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
-                for (line_num, start_col, end_col, new_text) in sorted_edits {
-                    if let Some(line) = lines.get_mut(line_num as usize) {
-                        let chars: Vec<char> = line.chars().collect();
-                        let start = (start_col as usize).min(chars.len());
-                        let end = (end_col as usize).min(chars.len());
-                        let mut new_line: String = chars[..start].iter().collect();
-                        new_line.push_str(&new_text);
-                        new_line.push_str(&chars[end..].iter().collect::<String>());
-                        *line = new_line;
-                    }
-                }
-                let new_content = lines.join("\n");
-                if let Err(e) = std::fs::write(&path, text_format::encode(&new_content, format)) {
-                    self.toast(format!("Rename: could not write {}: {e}", path.display()));
-                }
+            // Edit LF-only text, then write back the file's own line ending and BOM.
+            let (content, format) = text_format::normalize(raw);
+            let new_content = apply_edits_to_text(&content, file_edits);
+            if let Err(e) = std::fs::write(&path, text_format::encode(&new_content, format)) {
+                self.toast(format!("Could not write {}: {e}", path.display()));
             }
+        }
+    }
+
+    /// Tell the language server of `path` that it was saved (rust-analyzer
+    /// then runs `cargo check`).
+    pub fn notify_lsp_saved(&mut self, path: &std::path::Path) {
+        if let Some(ext) = crate::language::language_key(path).as_deref() {
+            if let Some(client) = self.lsp.get_mut(ext) {
+                client.did_save(&crate::lsp::client::path_to_uri(path));
+            }
+        }
+    }
+
+    /// The edits a completion just inserted brings elsewhere in the file (the
+    /// `use` of its name): applied when the item has them, else asked for.
+    pub fn complete_additional_edits(&mut self, item: crate::lsp::client::CompletionItem) {
+        if !item.additional_edits.is_empty() {
+            self.editor.apply_text_edits(item.additional_edits);
+            return;
+        }
+        let (Some(resolve), Some(path)) = (item.resolve, self.editor.current_path.clone()) else {
+            return;
+        };
+        let Some(ext) = crate::language::language_key(&path) else {
+            return;
+        };
+        if let Some(client) = self.lsp.get_mut(&ext).filter(|c| c.is_connected) {
+            let uri = crate::lsp::client::path_to_uri(&path);
+            let id = client.request_resolve_completion(&uri, resolve);
+            self.pending_resolve_id = Some(PendingLsp::new(&ext, id));
+        }
+    }
+
+    /// Run a code action picked in the menu: its edit, then its command.
+    pub fn apply_code_action(&mut self, action: crate::lsp::client::CodeAction) {
+        if !action.edit.is_empty() {
+            self.apply_workspace_edit(action.edit);
+        }
+        let Some(command) = action.command else {
+            return;
+        };
+        let ext = self
+            .editor
+            .current_path
+            .as_deref()
+            .and_then(crate::language::language_key);
+        if let Some(client) = ext.and_then(|e| self.lsp.get_mut(&e)) {
+            client.request_execute_command(&command, action.arguments);
         }
     }
 
@@ -486,21 +518,21 @@ impl CodingUnicorns {
                 if let Some(client) = self.lsp.get_mut(ext) {
                     if client.is_connected {
                         let uri = crate::lsp::client::path_to_uri(&path);
-                        let diag_messages: Vec<String> = self
+                        let on_row: Vec<_> = self
                             .editor
                             .diagnostics
                             .iter()
                             .filter(|d| d.line as usize == row)
-                            .map(|d| d.message.clone())
                             .collect();
+                        let diag_messages: Vec<String> =
+                            on_row.iter().map(|d| d.message.clone()).collect();
+                        let range = code_action_range(
+                            col as u32,
+                            on_row.iter().map(|d| (d.col, d.end_col)),
+                        );
                         self.pending_code_actions_id = Some(PendingLsp::new(
                             ext,
-                            client.request_code_actions(
-                                &uri,
-                                row as u32,
-                                col as u32,
-                                &diag_messages,
-                            ),
+                            client.request_code_actions(&uri, row as u32, range, &diag_messages),
                         ));
                         self.code_actions_last_request = Some(std::time::Instant::now());
                     }
@@ -510,9 +542,104 @@ impl CodingUnicorns {
     }
 }
 
+/// The columns of a line to ask code actions for: the cursor when it is in
+/// a diagnostic of that line or there is none, else the first diagnostic
+/// (Ctrl+. anywhere on the line of an unresolved name offers its import).
+fn code_action_range(cursor: u32, diagnostics: impl Iterator<Item = (u32, u32)>) -> (u32, u32) {
+    let mut first = None;
+    for (start, end) in diagnostics {
+        if (start..=end).contains(&cursor) {
+            return (cursor, cursor);
+        }
+        first = first.or(Some((start, end)));
+    }
+    first.unwrap_or((cursor, cursor))
+}
+
+/// `content` (LF-only) with `edits` applied; their ranges, in characters,
+/// are against `content` and are clamped to it.
+fn apply_edits_to_text(content: &str, mut edits: Vec<crate::lsp::client::TextEdit>) -> String {
+    let mut chars: Vec<char> = content.chars().collect();
+    let mut line_starts = vec![0];
+    line_starts.extend(
+        chars
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| **c == '\n')
+            .map(|(i, _)| i + 1),
+    );
+    let index = |line: u32, col: u32| -> usize {
+        let Some(&start) = line_starts.get(line as usize) else {
+            return chars.len();
+        };
+        let end = line_starts
+            .get(line as usize + 1)
+            .map_or(chars.len(), |&next| next - 1);
+        (start + col as usize).min(end)
+    };
+    let mut ranges: Vec<(usize, usize, String)> = edits
+        .drain(..)
+        .map(|(sl, sc, el, ec, text)| {
+            let start = index(sl, sc);
+            (start, index(el, ec).max(start), text.replace("\r\n", "\n"))
+        })
+        .collect();
+    // Bottom-to-top, so earlier ranges keep their positions.
+    ranges.sort_by_key(|r| std::cmp::Reverse((r.0, r.1)));
+    for (start, end, text) in ranges {
+        chars.splice(start..end, text.chars());
+    }
+    chars.into_iter().collect()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::PendingLsp;
+    use super::{apply_edits_to_text, code_action_range, PendingLsp};
+
+    #[test]
+    fn code_actions_are_asked_where_the_problem_is() {
+        assert_eq!(code_action_range(5, std::iter::empty()), (5, 5));
+        // On the diagnostic: at the cursor.
+        assert_eq!(code_action_range(5, [(4, 11)].into_iter()), (5, 5));
+        // Elsewhere on its line: over the first diagnostic.
+        assert_eq!(
+            code_action_range(0, [(4, 11), (20, 22)].into_iter()),
+            (4, 11)
+        );
+        assert_eq!(
+            code_action_range(21, [(4, 11), (20, 22)].into_iter()),
+            (21, 21)
+        );
+    }
+
+    #[test]
+    fn edits_apply_to_text_across_lines() {
+        let text = "fn main() {\n    let m = HashMap::new();\n}\n";
+        let out = apply_edits_to_text(
+            text,
+            vec![
+                (1, 12, 1, 19, "BTreeMap".into()),
+                (0, 0, 0, 0, "use std::collections::HashMap;\r\n\n".into()),
+            ],
+        );
+        assert_eq!(
+            out,
+            "use std::collections::HashMap;\n\nfn main() {\n    let m = BTreeMap::new();\n}\n"
+        );
+        // A range over two lines, and one past the end of the text.
+        assert_eq!(
+            apply_edits_to_text(
+                "a(\n  b,\n)",
+                vec![(0, 2, 1, 2, "".into()), (9, 0, 9, 0, "!".into())]
+            ),
+            "a(b,\n)!"
+        );
+        // Columns past the end of a line stop at it.
+        assert_eq!(
+            apply_edits_to_text("ab\ncd", vec![(0, 9, 0, 9, "X".into())]),
+            "abX\ncd"
+        );
+    }
     use std::time::{Duration, Instant};
 
     #[test]
