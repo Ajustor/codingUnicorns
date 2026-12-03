@@ -703,6 +703,8 @@ struct RowStyle {
 }
 
 const SELECTION_COLOR: Color32 = Color32::from_rgba_premultiplied(40, 70, 130, 110);
+/// Translucent block, so the character under the cursor stays readable.
+const CURSOR_COLOR: Color32 = Color32::from_rgba_premultiplied(127, 127, 127, 180);
 
 /// Rows `[first, last)` out of `total` that intersect `clip`, for rows of
 /// `line_height` laid out from `origin_y`; one extra row on each side.
@@ -738,29 +740,6 @@ fn render_row(
 
     let (rect, _) =
         ui.allocate_exact_size(egui::vec2(clip_width, line_height), egui::Sense::hover());
-
-    if let Some(col) = cursor_col {
-        let prefix: String = row.iter().take(col).map(|c| c.ch).collect();
-        let cx = rect.left()
-            + if prefix.is_empty() {
-                0.0
-            } else {
-                ui.fonts(|f| {
-                    f.layout_no_wrap(prefix, font_id.clone(), egui::Color32::WHITE)
-                        .size()
-                        .x
-                })
-            };
-        let cursor_rect = egui::Rect::from_min_size(
-            egui::pos2(cx.min(rect.right() - char_w), rect.top()),
-            egui::vec2(char_w, line_height),
-        );
-        ui.painter().rect_filled(
-            cursor_rect,
-            0.0,
-            egui::Color32::from_rgba_unmultiplied(180, 180, 180, 180),
-        );
-    }
 
     if last > 0 {
         let mut job = egui::text::LayoutJob {
@@ -799,6 +778,28 @@ fn render_row(
 
         let galley = ui.fonts(|f| f.layout_job(job));
         ui.painter().galley(rect.left_top(), galley, default_fg);
+    }
+
+    // Drawn over the text: every glyph paints its background, so a cursor drawn
+    // first was hidden whenever text followed it (a right-aligned prompt, or
+    // editing in the middle of a line).
+    if let Some(col) = cursor_col {
+        let prefix: String = row.iter().take(col).map(|c| c.ch).collect();
+        let cx = rect.left()
+            + if prefix.is_empty() {
+                0.0
+            } else {
+                ui.fonts(|f| {
+                    f.layout_no_wrap(prefix, font_id.clone(), egui::Color32::WHITE)
+                        .size()
+                        .x
+                })
+            };
+        let cursor_rect = egui::Rect::from_min_size(
+            egui::pos2(cx.min(rect.right() - char_w), rect.top()),
+            egui::vec2(char_w, line_height),
+        );
+        ui.painter().rect_filled(cursor_rect, 0.0, CURSOR_COLOR);
     }
 
     // Drawn over the text: glyph backgrounds would otherwise hide it.
@@ -994,6 +995,25 @@ mod tests {
             .expect("double-click selects")
             .anchor
             .line
+    }
+
+    #[test]
+    fn cursor_is_drawn_over_the_text_that_follows_it() {
+        let ctx = egui::Context::default();
+        // A prompt, then text to the right of the cursor (a right prompt).
+        let (mut t, _out, _cell) = shown_terminal(&ctx, "PS> \x1b[1;40H10:36\x1b[1;5H");
+        assert_eq!((t.performer.buf.cursor_row, t.performer.buf.cursor_col), (0, 4));
+        let out = run_frame_full(&ctx, &mut t, vec![], egui::Modifiers::NONE);
+        let shapes: Vec<&egui::Shape> = out.shapes.iter().map(|c| &c.shape).collect();
+        let cursor = shapes
+            .iter()
+            .rposition(|s| matches!(s, egui::Shape::Rect(r) if r.fill == CURSOR_COLOR))
+            .expect("cursor drawn");
+        let row_text = shapes
+            .iter()
+            .rposition(|s| matches!(s, egui::Shape::Text(t) if t.galley.text().contains("10:36")))
+            .expect("row text drawn");
+        assert!(cursor > row_text, "cursor ({cursor}) above the text ({row_text})");
     }
 
     #[test]
