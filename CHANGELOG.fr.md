@@ -8,6 +8,15 @@ de mise à jour de l'application : les deux fichiers évoluent ensemble.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les
 numéros de version suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [0.30.1] - 2026-12-04
+
+### Corrigé
+
+- Un crash qui ferme l'application sans erreur (débordement de pile,
+  allocation impossible, faute) laisse maintenant une trace : `stderr.log`, à
+  côté de `crash.log` dans le dossier de configuration, en donne la cause et le
+  dernier message reçu d'un serveur de langage.
+
 ## [0.30.0] - 2026-12-04
 
 ### Ajouté

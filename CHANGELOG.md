@@ -8,6 +8,15 @@ translation, [`CHANGELOG.fr.md`](CHANGELOG.fr.md), is kept in step with it.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.30.1] - 2026-12-04
+
+### Fixed
+
+- A crash that closes the app without an error (a stack overflow, a failed
+  allocation, a fault) now leaves a trace: `stderr.log`, next to `crash.log`
+  in the app's config folder, gets its cause and the last message read from a
+  language server.
+
 ## [0.30.0] - 2026-12-04
 
 ### Added
