@@ -1,40 +1,131 @@
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct BlameEntry {
     pub commit_short: String,
     pub author: String,
     pub line: usize,
+    /// Commit time, in seconds since the Unix epoch.
+    pub time: i64,
+    /// First line of the commit message.
+    pub summary: String,
+    /// False for a line changed since the last commit (saved or not).
+    pub committed: bool,
 }
 
-/// Run git blame on `path` using git2 and return per-line blame entries.
-pub fn blame_file(path: &std::path::Path) -> Vec<BlameEntry> {
-    let repo = match git2::Repository::discover(path) {
-        Ok(r) => r,
-        Err(_) => return vec![],
+impl BlameEntry {
+    /// What the end of the caret's line shows: who last changed it, when
+    /// and why, relative to `now` (seconds since the epoch).
+    pub fn inline_text(&self, now: i64) -> String {
+        if !self.committed {
+            return "You • Uncommitted changes".to_string();
+        }
+        let mut text = format!("{}, {}", self.author, relative_time(now - self.time));
+        if !self.summary.is_empty() {
+            text.push_str(" • ");
+            text.push_str(&self.summary);
+        }
+        text
+    }
+}
+
+/// "3 days ago" for `secs` seconds ago.
+pub fn relative_time(secs: i64) -> String {
+    const MIN: i64 = 60;
+    const HOUR: i64 = 60 * MIN;
+    const DAY: i64 = 24 * HOUR;
+    const MONTH: i64 = 30 * DAY;
+    const YEAR: i64 = 365 * DAY;
+    let (n, unit) = match secs.max(0) {
+        s if s < MIN => return "just now".to_string(),
+        s if s < HOUR => (s / MIN, "minute"),
+        s if s < DAY => (s / HOUR, "hour"),
+        s if s < MONTH => (s / DAY, "day"),
+        s if s < YEAR => (s / MONTH, "month"),
+        s => (s / YEAR, "year"),
     };
-    let workdir = match repo.workdir() {
-        Some(w) => w,
-        None => return vec![],
+    format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" })
+}
+
+/// Blame `path` as it is on disk.
+#[cfg(test)]
+fn blame_file(path: &std::path::Path) -> Vec<BlameEntry> {
+    match std::fs::read(path) {
+        Ok(bytes) => blame_text(path, &String::from_utf8_lossy(&bytes)),
+        Err(_) => vec![],
+    }
+}
+
+/// Blame `content`, the text of `path` in the editor (saved or not), one
+/// entry per line: lines that differ from the last commit are not committed.
+/// Empty when the file is not in a repository's history.
+pub fn blame_text(path: &std::path::Path, content: &str) -> Vec<BlameEntry> {
+    let Ok(repo) = git2::Repository::discover(path) else {
+        return vec![];
     };
-    let rel = match super::relative_to_workdir(path, workdir) {
-        Some(r) => r,
-        None => return vec![],
+    let Some(workdir) = repo.workdir() else {
+        return vec![];
     };
-    let blame = match repo.blame_file(&rel, None) {
-        Ok(b) => b,
-        Err(_) => return vec![],
+    let Some(rel) = super::relative_to_workdir(path, workdir) else {
+        return vec![];
     };
+    let Ok(base) = repo.blame_file(&rel, None) else {
+        return vec![];
+    };
+    let entries = blame_buffer(&repo, &base, content);
+    // The editor keeps LF line ends; a file committed with CRLF ones would
+    // differ on every line.
+    if !content.contains('\r') && entries.iter().all(|e| !e.committed) {
+        let crlf = content.replace('\n', "\r\n");
+        let retry = blame_buffer(&repo, &base, &crlf);
+        if retry.iter().any(|e| e.committed) {
+            return retry;
+        }
+    }
+    entries
+}
+
+fn blame_buffer(repo: &git2::Repository, base: &git2::Blame, content: &str) -> Vec<BlameEntry> {
+    let Ok(blame) = base.blame_buffer(content.as_bytes()) else {
+        return vec![];
+    };
+    let mut summaries: std::collections::HashMap<git2::Oid, String> = Default::default();
     let mut entries = Vec::new();
     for hunk in blame.iter() {
         let commit_id = hunk.final_commit_id();
-        let short: String = commit_id.to_string().chars().take(7).collect();
-        let author = hunk.final_signature().name().unwrap_or("?").to_string();
+        let committed = !commit_id.is_zero();
+        let summary = if committed {
+            summaries
+                .entry(commit_id)
+                .or_insert_with(|| {
+                    repo.find_commit(commit_id)
+                        .ok()
+                        .and_then(|c| c.summary().map(str::to_string))
+                        .unwrap_or_default()
+                })
+                .clone()
+        } else {
+            String::new()
+        };
+        // A line not committed has no signature (git2 panics reading it).
+        let (author, time) = if committed {
+            let sig = hunk.final_signature();
+            let author = String::from_utf8_lossy(sig.name_bytes()).into_owned();
+            (author, sig.when().seconds())
+        } else {
+            (String::new(), 0)
+        };
+        let entry = BlameEntry {
+            commit_short: commit_id.to_string().chars().take(7).collect(),
+            author,
+            line: 0,
+            time,
+            summary,
+            committed,
+        };
         let start_line = hunk.final_start_line(); // 1-indexed
-        let lines_in_hunk = hunk.lines_in_hunk();
-        for i in 0..lines_in_hunk {
+        for i in 0..hunk.lines_in_hunk() {
             entries.push(BlameEntry {
-                commit_short: short.clone(),
-                author: author.clone(),
                 line: start_line + i - 1, // convert to 0-indexed
+                ..entry.clone()
             });
         }
     }
@@ -120,5 +211,44 @@ mod tests {
         }
         let (bare, _) = crate::git::tests::bare_origin();
         assert!(blame_file(bare.path()).is_empty());
+    }
+
+    #[test]
+    fn unsaved_text_marks_its_changed_lines_uncommitted() {
+        let r = TestRepo::new();
+        r.write("f.txt", "one\ntwo\n");
+        r.commit_as("first", "Alice");
+        let entries = blame_text(&abs(&r, "f.txt"), "zero\none\ntwo\n");
+        let committed: Vec<bool> = entries.iter().map(|e| e.committed).collect();
+        assert_eq!(committed, [false, true, true]);
+        assert_eq!(entries[1].line, 1);
+        assert_eq!(entries[1].author, "Alice");
+        assert_eq!(entries[1].summary, "first");
+        assert_eq!(entries[0].inline_text(0), "You • Uncommitted changes");
+    }
+
+    #[test]
+    fn inline_text_names_the_author_when_and_why() {
+        let e = BlameEntry {
+            author: "Alice".into(),
+            time: 1_000,
+            summary: "Fix the parser".into(),
+            committed: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            e.inline_text(1_000 + 3 * 86_400),
+            "Alice, 3 days ago • Fix the parser"
+        );
+    }
+
+    #[test]
+    fn relative_times() {
+        assert_eq!(relative_time(-5), "just now");
+        assert_eq!(relative_time(59), "just now");
+        assert_eq!(relative_time(60), "1 minute ago");
+        assert_eq!(relative_time(2 * 3600), "2 hours ago");
+        assert_eq!(relative_time(40 * 86_400), "1 month ago");
+        assert_eq!(relative_time(800 * 86_400), "2 years ago");
     }
 }

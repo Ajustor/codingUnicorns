@@ -175,6 +175,31 @@ impl Editor {
     /// Whether the caret is in its visible blink phase, and how long until the
     /// phase changes. Any move of the caret (arrows, Home/End, a click…)
     /// restarts the blink visible, so it never lands on a hidden phase.
+    /// How the carets are painted this frame: the primary one (`None` while
+    /// blinked off) and the extra ones. They take the text color, never the
+    /// accent that outlines the occurrences of the word under the caret, which
+    /// hid it. Without the focus the caret stays shown, thinner and dimmed,
+    /// so where typing resumes is always visible.
+    pub(super) fn caret_strokes(
+        &mut self,
+        ui: &egui::Ui,
+        fg: egui::Color32,
+        cfg: &crate::config::EditorConfig,
+    ) -> (Option<egui::Stroke>, egui::Stroke) {
+        let width = cfg.cursor_width.clamp(1.0, 6.0);
+        let focused = egui::Stroke::new(width, fg);
+        if !self.has_focus {
+            let dim = egui::Stroke::new((width * 0.5).max(1.0), fg.gamma_multiply(0.45));
+            return (Some(dim), dim);
+        }
+        if !cfg.cursor_blink {
+            return (Some(focused), focused);
+        }
+        let (visible, next_transition) = self.caret_blink();
+        ui.ctx().request_repaint_after(next_transition);
+        (visible.then_some(focused), focused)
+    }
+
     pub(super) fn caret_blink(&mut self) -> (bool, std::time::Duration) {
         let pos = self.cursor.position();
         if pos != self.blink_cursor_pos {
@@ -262,13 +287,16 @@ pub(super) struct WrapPaint<'a> {
     pub rect: egui::Rect,
     pub x_start: f32,
     pub fg_color: egui::Color32,
-    pub cursor_color: egui::Color32,
-    pub accent_color: egui::Color32,
+    /// The primary caret this frame (`None` while blinked off).
+    pub caret: Option<egui::Stroke>,
+    pub extra_caret: egui::Stroke,
     pub find_highlight: egui::Color32,
     pub find_highlight_active: egui::Color32,
     pub palette: crate::ui::theme::Palette,
     pub sel_range: Option<((usize, usize), (usize, usize))>,
     pub active_block: Option<(usize, usize, usize)>,
+    /// Blame of the line, shown after its text (the caret's line only).
+    pub inline_blame: Option<String>,
 }
 
 impl Editor {
@@ -377,31 +405,18 @@ impl Editor {
             }
         }
 
-        // Primary cursor (blinking) + autocomplete anchor
+        // Carets (painted after the text) + autocomplete anchor
         let (cur_row, cur_col) = self.cursor.position();
+        let mut carets: Vec<(egui::Pos2, egui::Stroke)> = Vec::new();
         if line_idx == cur_row {
             let c = caret(cur_col);
-            // No caret (nor blink repaints) while another widget has the focus.
-            if self.has_focus {
-                let (cursor_visible, next_transition) = self.caret_blink();
-                if cursor_visible {
-                    p.painter.line_segment(
-                        [c, egui::pos2(c.x, c.y + lh)],
-                        egui::Stroke::new(2.0_f32, p.cursor_color),
-                    );
-                }
-                ui.ctx().request_repaint_after(next_transition);
-            }
+            carets.extend(p.caret.map(|s| (c, s)));
             self.autocomplete.cursor_screen_pos = egui::pos2(c.x, c.y + lh);
         }
         for extra in &self.extra_cursors {
             let (er, ec) = extra.position();
             if er == line_idx {
-                let c = caret(ec);
-                p.painter.line_segment(
-                    [c, egui::pos2(c.x, c.y + lh)],
-                    egui::Stroke::new(2.0_f32, p.accent_color),
-                );
+                carets.push((caret(ec), p.extra_caret));
             }
         }
 
@@ -431,17 +446,7 @@ impl Editor {
             for (br, bc) in [(or, oc), (cr, cc)] {
                 if br == line_idx {
                     let r = egui::Rect::from_min_size(caret(bc), egui::vec2(p.char_width, lh));
-                    p.painter.rect_filled(
-                        r,
-                        2.0,
-                        egui::Color32::from_rgba_premultiplied(100, 160, 255, 50),
-                    );
-                    p.painter.rect_stroke(
-                        r,
-                        2.0,
-                        egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(100, 160, 255)),
-                        egui::StrokeKind::Inside,
-                    );
+                    super::paint_bracket_match(p.painter, r);
                 }
             }
         }
@@ -477,13 +482,30 @@ impl Editor {
             egui::pos2(p.x_start, p.rect.min.y),
             egui::pos2(p.rect.max.x, p.rect.max.y),
         );
+        let rows = jobs.len();
         for (i, job) in jobs.into_iter().enumerate() {
             let galley = ui.fonts(|f| f.layout_job(job));
+            if i + 1 == rows {
+                if let Some(blame) = &p.inline_blame {
+                    let pos = egui::pos2(p.x_start + galley.size().x, y + i as f32 * lh + lh * 0.5);
+                    super::paint_inline_blame(
+                        &p.painter.with_clip_rect(text_clip),
+                        pos,
+                        blame,
+                        &p.font_id,
+                        p.char_width,
+                        p.palette.text_muted,
+                    );
+                }
+            }
             p.painter.with_clip_rect(text_clip).galley(
                 egui::pos2(p.x_start, y + i as f32 * lh + lh * 0.15),
                 galley,
                 p.fg_color,
             );
+        }
+        for (top, stroke) in carets {
+            super::paint_caret(p.painter, top, lh, stroke, p.palette.bg);
         }
 
         // Ctrl+hover underline

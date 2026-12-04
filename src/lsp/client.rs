@@ -104,6 +104,12 @@ fn uri_to_path_string(uri: &str, windows: bool) -> String {
         if is_drive_prefix(&path) && path.as_bytes()[1] == b'|' {
             path.replace_range(1..2, ":");
         }
+        // Servers such as rust-analyzer send `c:`: spelled `C:` like the paths
+        // the editor opens, a location in the open file is that file (and not
+        // another tab, re-read from disk, re-opened in the server).
+        if is_drive_prefix(&path) {
+            path[..1].make_ascii_uppercase();
+        }
         path = path.replace('/', "\\");
     }
     path
@@ -266,6 +272,10 @@ struct LspClientInner {
     /// Document of each request awaiting its answer: the answer's positions
     /// without a document of their own are in it.
     request_docs: HashMap<u64, String>,
+    /// Documents this server has open (by [`normalized_path_key`]): the URI
+    /// they were opened with and their last version. A new connection starts
+    /// with none.
+    opened: HashMap<String, (String, i32)>,
 }
 
 impl LspClientInner {
@@ -276,6 +286,7 @@ impl LspClientInner {
             pending: HashMap::new(),
             encoding,
             request_docs: HashMap::new(),
+            opened: HashMap::new(),
         }
     }
 }
@@ -550,10 +561,23 @@ impl LspClient {
         rx
     }
 
-    /// Notify the server that a file was opened.
+    /// Notify the server that a file was opened. A file it already has open
+    /// (shown again, after another one) gets its text as a change instead: a
+    /// second `didOpen` is a protocol error, on which some servers drop the
+    /// document and its diagnostics.
     pub fn did_open(&mut self, uri: &str, language_id: &str, content: &str) {
+        let Some(inner) = &mut self.inner else {
+            self.docs.set(uri, content);
+            return;
+        };
+        if inner.opened.contains_key(&normalized_path_key(uri)) {
+            self.did_change(uri, 0, content);
+            return;
+        }
         self.docs.set(uri, content);
-        let Some(inner) = &mut self.inner else { return };
+        inner
+            .opened
+            .insert(normalized_path_key(uri), (uri.to_string(), 1));
         let _ = inner.transport.send(&json!({
             "jsonrpc": "2.0",
             "method": "textDocument/didOpen",
@@ -568,10 +592,17 @@ impl LspClient {
         }));
     }
 
-    /// Notify the server that a file changed.
+    /// Notify the server that a file changed. Versions sent only go up, even
+    /// when the editor's restart (the file re-shown).
     pub fn did_change(&mut self, uri: &str, version: i32, content: &str) {
         self.docs.set(uri, content);
         let Some(inner) = &mut self.inner else { return };
+        let entry = inner
+            .opened
+            .entry(normalized_path_key(uri))
+            .or_insert_with(|| (uri.to_string(), 0));
+        entry.1 = version.max(entry.1 + 1);
+        let (uri, version) = entry.clone();
         let _ = inner.transport.send(&json!({
             "jsonrpc": "2.0",
             "method": "textDocument/didChange",
@@ -1334,6 +1365,39 @@ mod tests {
     // ── Request building ─────────────────────────────────────────────────
 
     #[test]
+    fn reopening_an_open_document_sends_a_change_with_a_higher_version() {
+        let mut h = connected();
+        h.client.did_open("file:///my%20dir/a.rs", "rust", "one");
+        h.client.did_change("file:///my%20dir/a.rs", 7, "two");
+        // Shown again (another spelling of its URI): no second didOpen.
+        h.client.did_open("file:///my dir/a.rs", "rust", "three");
+        // The editor counts from 1 again for the re-shown file.
+        h.client.did_change("file:///my%20dir/a.rs", 1, "four");
+        let sent = h.sent();
+        let methods: Vec<_> = sent.iter().map(|m| m["method"].clone()).collect();
+        assert_eq!(
+            methods,
+            [
+                "textDocument/didOpen",
+                "textDocument/didChange",
+                "textDocument/didChange",
+                "textDocument/didChange"
+            ]
+        );
+        let versions: Vec<_> = sent[1..]
+            .iter()
+            .map(|m| m["params"]["textDocument"]["version"].as_i64().unwrap())
+            .collect();
+        assert_eq!(versions, [7, 8, 9]);
+        // Changes name the document as it was opened.
+        assert_eq!(
+            sent[2]["params"]["textDocument"]["uri"],
+            "file:///my%20dir/a.rs"
+        );
+        assert_eq!(sent[2]["params"]["contentChanges"][0]["text"], "three");
+    }
+
+    #[test]
     fn notifications_have_no_id() {
         let mut h = connected();
         h.client.did_open("file:///a.rs", "rust", "fn main() {}");
@@ -1940,7 +2004,7 @@ mod tests {
     fn uri_to_path_windows_forms() {
         let f = |u| uri_to_path_string(u, true);
         assert_eq!(f("file:///C:/x/a.rs"), r"C:\x\a.rs");
-        assert_eq!(f("file:///c%3A/My%20Docs/a.rs"), r"c:\My Docs\a.rs");
+        assert_eq!(f("file:///c%3A/My%20Docs/a.rs"), r"C:\My Docs\a.rs");
         assert_eq!(f("file:///C|/x"), r"C:\x");
         assert_eq!(f("file://server/share/a.rs"), r"\\server\share\a.rs");
         // Legacy, non-conforming `file://C:\x` produced by old call sites.

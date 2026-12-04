@@ -182,9 +182,11 @@ impl CodingUnicorns {
     /// them for the disk version).
     pub(super) fn open_file_with(&mut self, path: PathBuf, reload: bool) {
         let path = absolute_path(path);
-        if !reload && self.editor.is_modified && self.editor.current_path.as_ref() == Some(&path) {
-            // Already shown with unsaved changes (its tab clicked again, a
-            // go-to-definition in the same file): keep them.
+        if !reload && self.editor.current_path.as_ref() == Some(&path) {
+            // Already shown (its tab clicked again, a go-to-definition in the
+            // same file): keep it as it is. Re-reading it would drop unsaved
+            // changes, undo history, folds and blame, and re-open it in the
+            // language server, whose diagnostics went away until republished.
             self.tab_manager.open(path, String::new());
             return;
         }

@@ -10,7 +10,7 @@ pub mod status;
 pub mod watch;
 pub mod word_diff;
 
-pub use blame::{blame_file, BlameEntry};
+pub use blame::{blame_text, BlameEntry};
 pub use branches::{BranchGraphEntry, BranchInfo};
 pub use stash::StashEntry;
 

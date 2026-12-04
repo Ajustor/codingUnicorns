@@ -8,6 +8,33 @@ translation, [`CHANGELOG.fr.md`](CHANGELOG.fr.md), is kept in step with it.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Inline blame: the end of the cursor's line shows who last changed it, when
+  and why (`Alice, 3 days ago • Fix the parser`), or that it is not committed
+  yet. It follows unsaved edits and can be turned off in Settings
+  (**Inline blame**).
+- Settings **Cursor width** (1 to 6 px) and **Blinking cursor**.
+
+### Fixed
+
+- The cursor is easier to see: it takes the text color instead of the accent
+  that outlines the word under it, is drawn over the text with an edge of the
+  background color, and no longer touches the box of a matching bracket.
+  When another panel has the focus, it stays shown, dimmed.
+- Hovering an error no longer hides it behind the card with Go to Definition:
+  the error is shown at the top of that card.
+- Going to a definition in the open file only moves the cursor: it no longer
+  reloads the file (losing undo history, folds and blame) nor re-opens it in
+  the language server, which could make its errors disappear. On Windows, a
+  location sent with a lowercase drive letter (`c:`) is the open file.
+- A file shown again is sent to the language server as a change, not opened a
+  second time (a protocol error on which some servers drop its errors).
+- The gutter blame no longer crashes on an author name with accents, and comes
+  back after the file is reloaded; it is computed in the background.
+
 ## [0.28.0] - 2026-12-03
 
 ### Added
