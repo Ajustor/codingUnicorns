@@ -7,6 +7,7 @@ mod config;
 pub mod dap;
 mod editor;
 pub mod extension;
+mod fatal_log;
 mod filetree;
 mod git;
 mod github;
@@ -207,6 +208,8 @@ fn main() -> eframe::Result<()> {
     }
 
     install_panic_logger();
+    // Stack overflows, failed allocations and faults end the app without a panic.
+    fatal_log::install();
     env_logger::init();
     // The copy started in the background by `cu` continues its parent's log.
     launch_log::start(std::env::var_os("CODING_UNICORNS_DETACHED").is_some());
