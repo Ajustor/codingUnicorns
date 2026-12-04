@@ -379,56 +379,24 @@ impl SettingsPanel {
                     "solarized",
                     "light",
                     "preset",
+                    "unicorns",
                 ],
             ) {
                 section_heading(ui, "Theme");
 
                 if setting_matches(
                     &q,
-                    &["theme", "preset", "dark", "monokai", "solarized", "light"],
+                    &[
+                        "theme",
+                        "preset",
+                        "dark",
+                        "monokai",
+                        "solarized",
+                        "light",
+                        "unicorns",
+                    ],
                 ) {
-                    const PRESETS: &[ThemePreset] = &[
-                        ThemePreset {
-                            name: "dark",
-                            label: "Dark",
-                            bg: [30, 30, 30],
-                            fg: [212, 212, 212],
-                            accent: [0, 122, 204],
-                        },
-                        ThemePreset {
-                            name: "monokai",
-                            label: "Monokai",
-                            bg: [39, 40, 34],
-                            fg: [248, 248, 242],
-                            accent: [166, 226, 46],
-                        },
-                        ThemePreset {
-                            name: "solarized-dark",
-                            label: "Solarized",
-                            bg: [0, 43, 54],
-                            fg: [131, 148, 150],
-                            accent: [38, 139, 210],
-                        },
-                        ThemePreset {
-                            name: "one-dark",
-                            label: "One Dark",
-                            bg: [40, 44, 52],
-                            fg: [171, 178, 191],
-                            accent: [97, 175, 239],
-                        },
-                        ThemePreset {
-                            name: "light",
-                            label: "Light",
-                            bg: [246, 246, 246],
-                            fg: [40, 40, 40],
-                            accent: [0, 103, 184],
-                        },
-                    ];
-                    ui.horizontal(|ui| {
-                        for preset in PRESETS {
-                            theme_button(ui, preset, config, &mut changed);
-                        }
-                    });
+                    changed |= theme_picker(ui, config);
                     ui.add_space(8.0);
                 }
 
@@ -436,29 +404,22 @@ impl SettingsPanel {
                     &q,
                     &["color", "background", "foreground", "accent", "custom"],
                 ) {
-                    color_picker_row(ui, "Background", &mut config.theme.background, &mut changed);
-                    color_picker_row(ui, "Foreground", &mut config.theme.foreground, &mut changed);
-                    color_picker_row(ui, "Accent", &mut config.theme.accent, &mut changed);
+                    let mut colors_changed = false;
+                    color_picker_row(ui, "Background", &mut config.theme.background, &mut colors_changed);
+                    color_picker_row(ui, "Foreground", &mut config.theme.foreground, &mut colors_changed);
+                    color_picker_row(ui, "Accent", &mut config.theme.accent, &mut colors_changed);
+                    if colors_changed {
+                        leave_family_preset(&mut config.theme);
+                        changed = true;
+                    }
 
                     // Preview
                     ui.add_space(6.0);
                     let size = egui::vec2(ui.available_width(), 36.0);
                     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                    let bg = egui::Color32::from_rgb(
-                        config.theme.background[0],
-                        config.theme.background[1],
-                        config.theme.background[2],
-                    );
-                    let fg = egui::Color32::from_rgb(
-                        config.theme.foreground[0],
-                        config.theme.foreground[1],
-                        config.theme.foreground[2],
-                    );
-                    let ac = egui::Color32::from_rgb(
-                        config.theme.accent[0],
-                        config.theme.accent[1],
-                        config.theme.accent[2],
-                    );
+                    // The colors the theme gives (the family's for Unicorns).
+                    let shown = crate::ui::theme::ui_palette(&config.theme, ui.ctx().theme());
+                    let (bg, fg, ac) = (shown.bg, shown.text, shown.accent);
                     ui.painter().rect_filled(rect, 4.0, bg);
                     ui.painter().text(
                         rect.center(),
@@ -663,12 +624,12 @@ fn hint(ui: &mut egui::Ui, text: &str) {
     ui.add_space(2.0);
 }
 
-/// Checkbox that returns true if the value changed.
+/// A setting's switch (the whole row toggles it). Returns true if the value
+/// changed.
 fn checkbox(ui: &mut egui::Ui, value: &mut bool, label: &str) -> bool {
-    let old = *value;
-    ui.checkbox(value, label);
+    let changed = unicorns_ui::kit::switch_row(ui, label, None, value);
     ui.add_space(2.0);
-    *value != old
+    changed
 }
 
 struct ThemePreset {
@@ -679,39 +640,78 @@ struct ThemePreset {
     accent: [u8; 3],
 }
 
-fn theme_button(
-    ui: &mut egui::Ui,
-    preset: &ThemePreset,
-    config: &mut crate::config::Config,
-    changed: &mut bool,
-) {
-    let is_active = config.theme.name == preset.name;
-    let btn = egui::Button::new(
-        egui::RichText::new(preset.label)
-            .size(11.0)
-            .color(if is_active {
-                egui::Color32::WHITE
-            } else {
-                egui::Color32::from_rgb(180, 180, 180)
-            }),
-    )
-    .fill(if is_active {
-        egui::Color32::from_rgb(preset.accent[0], preset.accent[1], preset.accent[2])
-    } else {
-        egui::Color32::from_rgb(
-            preset.bg[0].saturating_add(15),
-            preset.bg[1].saturating_add(15),
-            preset.bg[2].saturating_add(15),
-        )
-    });
-    if ui.add(btn).clicked() {
-        config.theme = crate::config::Theme {
-            name: preset.name.into(),
-            background: preset.bg,
-            foreground: preset.fg,
-            accent: preset.accent,
-        };
-        *changed = true;
+/// The theme presets: the family's first (its seed colors are unused, the
+/// former default's, as `Theme::default`), then those made of three colors.
+const PRESETS: &[ThemePreset] = &[
+    ThemePreset {
+        name: crate::config::UNICORNS_THEME,
+        label: "Unicorns",
+        bg: [30, 30, 30],
+        fg: [212, 212, 212],
+        accent: [0, 122, 204],
+    },
+    ThemePreset {
+        name: "dark",
+        label: "Dark",
+        bg: [30, 30, 30],
+        fg: [212, 212, 212],
+        accent: [0, 122, 204],
+    },
+    ThemePreset {
+        name: "monokai",
+        label: "Monokai",
+        bg: [39, 40, 34],
+        fg: [248, 248, 242],
+        accent: [166, 226, 46],
+    },
+    ThemePreset {
+        name: "solarized-dark",
+        label: "Solarized",
+        bg: [0, 43, 54],
+        fg: [131, 148, 150],
+        accent: [38, 139, 210],
+    },
+    ThemePreset {
+        name: "one-dark",
+        label: "One Dark",
+        bg: [40, 44, 52],
+        fg: [171, 178, 191],
+        accent: [97, 175, 239],
+    },
+    ThemePreset {
+        name: "light",
+        label: "Light",
+        bg: [246, 246, 246],
+        fg: [40, 40, 40],
+        accent: [0, 103, 184],
+    },
+];
+
+/// The presets side by side, the current one lit (none for custom colors).
+/// Returns whether one was picked.
+fn theme_picker(ui: &mut egui::Ui, config: &mut crate::config::Config) -> bool {
+    let options: Vec<(&str, &str)> = PRESETS.iter().map(|p| (p.label, "")).collect();
+    let chosen = PRESETS
+        .iter()
+        .position(|p| p.name == config.theme.name)
+        .unwrap_or(usize::MAX);
+    let Some(i) = unicorns_ui::kit::segmented(ui, &options, chosen) else {
+        return false;
+    };
+    let preset = &PRESETS[i];
+    config.theme = crate::config::Theme {
+        name: preset.name.into(),
+        background: preset.bg,
+        foreground: preset.fg,
+        accent: preset.accent,
+    };
+    true
+}
+
+/// Custom colors replace the family's preset, which ignores them.
+fn leave_family_preset(theme: &mut crate::config::Theme) {
+    if theme.name == crate::config::UNICORNS_THEME {
+        theme.name = "custom".into();
     }
 }
 
@@ -833,4 +833,111 @@ fn setting_matches(query: &str, keywords: &[&str]) -> bool {
         return true;
     }
     keywords.iter().any(|k| k.contains(query))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+        body: &mut dyn FnMut(&mut egui::Ui),
+    ) -> Vec<(String, egui::Rect)> {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(900.0, 600.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let out = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| body(ui));
+        });
+        let mut texts = Vec::new();
+        for c in &out.shapes {
+            collect_texts(&c.shape, &mut texts);
+        }
+        texts
+    }
+
+    fn collect_texts(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+        match shape {
+            egui::Shape::Text(t) => {
+                out.push((t.galley.text().to_string(), t.visual_bounding_rect()))
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| collect_texts(s, out)),
+            _ => {}
+        }
+    }
+
+    fn click(ctx: &egui::Context, text: &str, body: &mut dyn FnMut(&mut egui::Ui)) {
+        let texts = frame(ctx, vec![], body);
+        let pos = texts
+            .iter()
+            .find(|(t, _)| t == text)
+            .map(|(_, r)| r.center())
+            .unwrap_or_else(|| panic!("{text:?} not drawn in {texts:?}"));
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(
+            ctx,
+            vec![egui::Event::PointerMoved(pos), button(true)],
+            body,
+        );
+        frame(ctx, vec![button(false)], body);
+    }
+
+    #[test]
+    fn the_unicorns_preset_comes_first_and_is_the_default() {
+        let p = &PRESETS[0];
+        assert_eq!(p.label, "Unicorns");
+        let theme = crate::config::Theme {
+            name: p.name.into(),
+            background: p.bg,
+            foreground: p.fg,
+            accent: p.accent,
+        };
+        assert_eq!(theme, crate::config::Theme::default());
+    }
+
+    #[test]
+    fn the_theme_picker_sets_a_preset() {
+        let ctx = egui::Context::default();
+        let mut config = crate::config::Config::default();
+        let mut picked = false;
+        let mut body = |ui: &mut egui::Ui| picked |= theme_picker(ui, &mut config);
+        click(&ctx, "Monokai", &mut body);
+        assert!(picked);
+        assert_eq!(config.theme.name, "monokai");
+        assert_eq!(config.theme.background, [39, 40, 34]);
+    }
+
+    #[test]
+    fn custom_colors_leave_the_unicorns_preset() {
+        let mut theme = crate::config::Theme::default();
+        leave_family_preset(&mut theme);
+        assert_eq!(theme.name, "custom");
+        let mut monokai = crate::config::Theme {
+            name: "monokai".into(),
+            ..crate::config::Theme::default()
+        };
+        leave_family_preset(&mut monokai);
+        assert_eq!(monokai.name, "monokai");
+    }
+
+    #[test]
+    fn a_setting_switch_toggles_from_its_label() {
+        let ctx = egui::Context::default();
+        let (mut on, mut changed) = (false, false);
+        let mut body = |ui: &mut egui::Ui| changed |= checkbox(ui, &mut on, "Word wrap");
+        click(&ctx, "Word wrap", &mut body);
+        assert!(changed);
+        assert!(on);
+    }
 }

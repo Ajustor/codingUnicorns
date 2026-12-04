@@ -24,11 +24,9 @@ pub fn confirm_dialog(
     title: &str,
     message: &str,
 ) -> Option<bool> {
-    // White on the red `error` fill stays readable on every theme
-    // (on_accent would be near-black on light-accent presets).
-    let delete = egui::Button::new(egui::RichText::new("Delete").color(egui::Color32::WHITE))
-        .fill(palette.error);
-    choice_dialog(ctx, palette, "confirm_modal", title, message, delete)
+    choice_dialog(ctx, palette, "confirm_modal", title, message, |ui| {
+        unicorns_ui::kit::danger_button(ui, "Delete", true)
+    })
 }
 
 /// Like [`confirm_dialog`], for a non-destructive action named `action`.
@@ -40,20 +38,20 @@ pub fn action_dialog(
     message: &str,
     action: &str,
 ) -> Option<bool> {
-    let button = egui::Button::new(egui::RichText::new(action).color(palette.on_accent))
-        .fill(palette.accent);
-    choice_dialog(ctx, palette, id, title, message, button)
+    choice_dialog(ctx, palette, id, title, message, |ui| {
+        unicorns_ui::kit::primary_button(ui, action, true)
+    })
 }
 
-/// A modal with Cancel and `confirm`: `Some(true)` / `Some(false)` once
-/// chosen, `None` while open.
+/// A modal with Cancel and the button `confirm` draws: `Some(true)` /
+/// `Some(false)` once chosen, `None` while open.
 fn choice_dialog(
     ctx: &egui::Context,
     palette: Palette,
     id: &str,
     title: &str,
     message: &str,
-    confirm: egui::Button<'_>,
+    confirm: impl FnOnce(&mut egui::Ui) -> egui::Response,
 ) -> Option<bool> {
     // egui::Modal renders a dimming, input-blocking backdrop, so clicks/keys can't
     // reach the editor or file tree behind it — a real modal, unlike a bare Window.
@@ -66,7 +64,7 @@ fn choice_dialog(
         let mut choice: Option<bool> = None;
         ui.horizontal(|ui| {
             let cancel = ui.button("Cancel");
-            let confirm = ui.add(confirm);
+            let confirm = confirm(ui);
             // Focus the confirm button unless Tab moved to Cancel: Enter then
             // confirms, and the editor behind, which takes back a free focus,
             // can't get the key.
@@ -491,5 +489,31 @@ mod tests {
     fn confirm_dialog_backdrop_click_cancels() {
         let d = dialog();
         assert_eq!(d.click(Pos2::new(5.0, 5.0)), Some(false));
+    }
+
+    #[test]
+    fn dialogs_use_the_familys_buttons() {
+        fn fills(shape: &egui::Shape, out: &mut Vec<egui::Color32>) {
+            match shape {
+                egui::Shape::Rect(r) => out.push(r.fill),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| fills(s, out)),
+                _ => {}
+            }
+        }
+        let ctx = egui::Context::default();
+        let mut painted = Vec::new();
+        // The modal fades in (its layer's opacity tints the fills): look at
+        // a frame once it is fully shown.
+        for _ in 0..30 {
+            painted.clear();
+            let out = ctx.run(input(vec![]), |ctx| {
+                action_dialog(ctx, palette(), "t", "Title", "Message", "Open");
+            });
+            for c in &out.shapes {
+                fills(&c.shape, &mut painted);
+            }
+        }
+        let primary = unicorns_ui::Palette::family(egui::Theme::Dark).gradient[1];
+        assert!(painted.contains(&primary), "{painted:?}");
     }
 }
