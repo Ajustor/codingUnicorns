@@ -30,6 +30,9 @@ pub(crate) fn on(c: Color32) -> Color32 {
 /// Single source of truth for UI rendering. `Copy` so renderers can take it by value.
 #[derive(Clone, Copy)]
 pub struct Palette {
+    /// The crate's palette these colors come from: the title bar, the tabs
+    /// and the widget kit draw with it.
+    pub ui: unicorns_ui::Palette,
     // Surfaces (depth hierarchy)
     pub bg: Color32,
     pub surface: Color32,
@@ -62,50 +65,82 @@ pub struct Palette {
     pub selection_inactive: Color32,
 }
 
+/// The crate's palette of `theme` when egui shows `system`: the family's
+/// for the Unicorns preset (light or dark as the system), else one made
+/// from the three seed colors, whatever the system's mode.
+pub fn ui_palette(theme: &crate::config::Theme, system: egui::Theme) -> unicorns_ui::Palette {
+    if theme.name == crate::config::UNICORNS_THEME {
+        return unicorns_ui::Palette::family(system);
+    }
+    let seed = |[r, g, b]: [u8; 3]| Color32::from_rgb(r, g, b);
+    unicorns_ui::Palette::from_seed(
+        seed(theme.background),
+        seed(theme.foreground),
+        seed(theme.accent),
+    )
+}
+
+/// What to install for `theme`: both palettes and egui's theme preference.
+/// The Unicorns preset follows the system; a seeded one is the same palette
+/// in both, egui held to its luminance so the system cannot override it.
+pub fn ui_palettes(theme: &crate::config::Theme) -> (unicorns_ui::Palettes, egui::ThemePreference) {
+    if theme.name == crate::config::UNICORNS_THEME {
+        return (
+            unicorns_ui::Palettes::family(),
+            egui::ThemePreference::System,
+        );
+    }
+    let p = ui_palette(theme, egui::Theme::Dark);
+    let preference = if p.dark {
+        egui::ThemePreference::Dark
+    } else {
+        egui::ThemePreference::Light
+    };
+    (unicorns_ui::Palettes::same(p), preference)
+}
+
 impl Palette {
+    /// The palette of `theme` on a dark system (callers without a context:
+    /// tests, the first frame).
     pub fn from_theme(theme: &crate::config::Theme) -> Self {
-        let bg = Color32::from_rgb(
-            theme.background[0],
-            theme.background[1],
-            theme.background[2],
-        );
-        let fg = Color32::from_rgb(
-            theme.foreground[0],
-            theme.foreground[1],
-            theme.foreground[2],
-        );
-        let accent = Color32::from_rgb(theme.accent[0], theme.accent[1], theme.accent[2]);
-        let toward = if is_dark(bg) {
+        Self::from_ui(ui_palette(theme, egui::Theme::Dark))
+    }
+
+    /// The IDE's colors over the crate's palette `ui`.
+    pub fn from_ui(ui: unicorns_ui::Palette) -> Self {
+        let bg = ui.bg;
+        let toward = if ui.dark {
             Color32::WHITE
         } else {
             Color32::BLACK
         };
         let alpha = |c: Color32, a: u8| Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a);
         Self {
+            ui,
             bg,
-            surface: mix(bg, toward, 0.04),
-            surface_raised: mix(bg, toward, 0.08),
+            surface: ui.panel,
+            surface_raised: ui.control,
             overlay: Color32::from_rgba_unmultiplied(0, 0, 0, 150),
-            border: mix(bg, toward, 0.14),
-            border_strong: mix(bg, toward, 0.25),
-            text: fg,
-            text_muted: mix(fg, bg, 0.40),
-            text_faint: mix(fg, bg, 0.65),
-            accent,
-            accent_hover: mix(accent, toward, 0.15),
-            accent_muted: alpha(accent, 48),
-            on_accent: on(accent),
-            error: Color32::from_rgb(229, 83, 75),
-            warning: Color32::from_rgb(229, 181, 67),
+            border: ui.border,
+            border_strong: ui.field_border,
+            text: ui.text,
+            text_muted: ui.text_weak,
+            text_faint: mix(ui.text_weak, bg, 0.40),
+            accent: ui.accent,
+            accent_hover: mix(ui.accent, toward, 0.15),
+            accent_muted: alpha(ui.accent, 48),
+            on_accent: on(ui.accent),
+            error: ui.error,
+            warning: ui.warning,
             info: Color32::from_rgb(86, 156, 214),
-            success: Color32::from_rgb(80, 200, 120),
-            hint: mix(fg, bg, 0.40),
+            success: ui.success,
+            hint: ui.text_weak,
             git_added: Color32::from_rgb(80, 200, 80),
             git_modified: Color32::from_rgb(80, 150, 255),
             git_removed: Color32::from_rgb(220, 80, 80),
             line_highlight: mix(bg, toward, 0.06),
-            selection: alpha(accent, 95),
-            selection_inactive: alpha(accent, 45),
+            selection: alpha(ui.accent, 95),
+            selection_inactive: alpha(ui.accent, 45),
         }
     }
 }
@@ -411,28 +446,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn dark_palette_preserves_current_look() {
-        let p = Palette::from_theme(&dark_theme());
-        assert_eq!(p.surface.r(), 39);
-        assert_eq!(p.text_muted.r(), 139);
-        assert_eq!(p.on_accent, Color32::WHITE);
-        assert_eq!(p.selection.a(), 95);
-    }
-
-    #[test]
-    fn light_background_lifts_surfaces_downward() {
-        let light = crate::config::Theme {
-            name: "light".into(),
-            background: [246, 246, 246],
-            foreground: [40, 40, 40],
-            accent: [0, 103, 184],
-        };
-        let p = Palette::from_theme(&light);
-        assert!(p.surface.r() < p.bg.r());
-        assert!(p.border.r() < p.surface.r());
-    }
-
     fn light_theme() -> crate::config::Theme {
         crate::config::Theme {
             name: "light".into(),
@@ -486,55 +499,12 @@ mod tests {
     }
 
     #[test]
-    fn dark_palette_lifts_toward_white_in_depth_order() {
-        let p = Palette::from_theme(&dark_theme());
-        assert!(p.bg.r() < p.surface.r());
-        assert!(p.surface.r() < p.line_highlight.r());
-        assert!(p.line_highlight.r() < p.surface_raised.r());
-        assert!(p.surface_raised.r() < p.border.r());
-        assert!(p.border.r() < p.border_strong.r());
-        // accent hover is lighter than accent on dark themes
-        assert!(p.accent_hover.g() > p.accent.g());
-    }
-
-    #[test]
-    fn light_palette_darkens_and_uses_dark_text_on_bright_accent() {
-        let p = Palette::from_theme(&light_theme());
-        assert!(p.surface_raised.r() < p.surface.r());
-        assert!(p.border_strong.r() < p.border.r());
-        assert!(p.accent_hover.g() < p.accent.g());
-        assert_eq!(p.on_accent, Color32::from_rgb(20, 20, 20));
-    }
-
-    #[test]
     fn muted_text_sits_between_fg_and_bg() {
         let p = Palette::from_theme(&dark_theme());
         assert!(p.text.r() > p.text_muted.r());
         assert!(p.text_muted.r() > p.text_faint.r());
         assert!(p.text_faint.r() > p.bg.r());
         assert_eq!(p.hint, p.text_muted);
-    }
-
-    #[test]
-    fn translucent_accents_and_fixed_semantics() {
-        let p = Palette::from_theme(&dark_theme());
-        for (c, a) in [
-            (p.accent_muted, 48),
-            (p.selection, 95),
-            (p.selection_inactive, 45),
-        ] {
-            assert_eq!(c.a(), a);
-        }
-        assert_eq!(p.overlay.a(), 150);
-        // Semantic colours do not depend on the theme.
-        let l = Palette::from_theme(&light_theme());
-        assert_eq!(p.error, l.error);
-        assert_eq!(p.warning, l.warning);
-        assert_eq!(p.info, l.info);
-        assert_eq!(p.success, l.success);
-        assert_eq!(p.git_added, l.git_added);
-        assert_eq!(p.git_modified, l.git_modified);
-        assert_eq!(p.git_removed, l.git_removed);
     }
 
     #[test]
@@ -550,7 +520,7 @@ mod tests {
         let ctx = egui::Context::default();
         let config = crate::config::Config::default();
         let (p, s) = apply_theme(&ctx, &config);
-        assert_eq!(p.bg, Color32::from_rgb(30, 30, 30));
+        assert_eq!(p.bg, unicorns_ui::Palette::family(egui::Theme::Dark).bg);
         assert_eq!(s.md, Spacing::default().md);
         let style = ctx.style();
         let v = &style.visuals;
@@ -585,6 +555,119 @@ mod tests {
         let style = ctx.style();
         assert!(!style.visuals.dark_mode);
         assert_eq!(style.visuals.panel_fill, p.surface);
+    }
+
+    fn preset(name: &str, bg: [u8; 3], fg: [u8; 3], accent: [u8; 3]) -> crate::config::Theme {
+        crate::config::Theme {
+            name: name.into(),
+            background: bg,
+            foreground: fg,
+            accent,
+        }
+    }
+
+    fn monokai() -> crate::config::Theme {
+        preset("monokai", [39, 40, 34], [248, 248, 242], [166, 226, 46])
+    }
+
+    #[test]
+    fn the_default_theme_is_the_familys() {
+        let theme = crate::config::Theme::default();
+        let p = Palette::from_theme(&theme);
+        assert_eq!(p.ui, unicorns_ui::Palette::family(egui::Theme::Dark));
+        assert_eq!((p.bg, p.text, p.accent), (p.ui.bg, p.ui.text, p.ui.accent));
+        // Its seed colors are not used.
+        assert_ne!(p.bg, Color32::from_rgb(30, 30, 30));
+        // It follows the system's light or dark mode.
+        assert_eq!(
+            ui_palette(&theme, egui::Theme::Light),
+            unicorns_ui::Palette::family(egui::Theme::Light)
+        );
+    }
+
+    #[test]
+    fn presets_and_custom_colors_seed_the_palette() {
+        let theme = monokai();
+        let seed = |[r, g, b]: [u8; 3]| Color32::from_rgb(r, g, b);
+        let p = Palette::from_theme(&theme);
+        assert_eq!(
+            p.ui,
+            unicorns_ui::Palette::from_seed(
+                seed(theme.background),
+                seed(theme.foreground),
+                seed(theme.accent)
+            )
+        );
+        assert_eq!(p.bg, seed(theme.background));
+        // The system's mode does not change a seeded palette.
+        assert_eq!(ui_palette(&theme, egui::Theme::Light), p.ui);
+    }
+
+    #[test]
+    fn choosing_a_preset_changes_the_title_bar_gradient() {
+        let gradient = |t: &crate::config::Theme| ui_palette(t, egui::Theme::Dark).gradient;
+        let unicorns = gradient(&crate::config::Theme::default());
+        let solarized = gradient(&preset(
+            "solarized-dark",
+            [0, 43, 54],
+            [131, 148, 150],
+            [38, 139, 210],
+        ));
+        assert_ne!(gradient(&monokai()), unicorns);
+        assert_ne!(solarized, unicorns);
+        assert_ne!(gradient(&monokai()), solarized);
+    }
+
+    #[test]
+    fn a_seeded_theme_holds_egui_to_its_luminance() {
+        let (ps, pref) = ui_palettes(&crate::config::Theme::default());
+        assert_eq!(ps, unicorns_ui::Palettes::family());
+        assert_eq!(pref, egui::ThemePreference::System);
+        let (ps, pref) = ui_palettes(&preset(
+            "light",
+            [246, 246, 246],
+            [40, 40, 40],
+            [0, 103, 184],
+        ));
+        assert_eq!(pref, egui::ThemePreference::Light);
+        assert_eq!(ps.dark, ps.light);
+        assert!(!ps.light.dark);
+        assert_eq!(ui_palettes(&dark_theme()).1, egui::ThemePreference::Dark);
+    }
+
+    #[test]
+    fn ide_colors_derive_from_the_palette() {
+        for theme in [crate::config::Theme::default(), dark_theme(), light_theme()] {
+            let p = Palette::from_theme(&theme);
+            assert_eq!(p.surface, p.ui.panel, "{}", theme.name);
+            assert_eq!(p.surface_raised, p.ui.control);
+            assert_eq!(p.border, p.ui.border);
+            assert_eq!(p.border_strong, p.ui.field_border);
+            assert_eq!(p.text_muted, p.ui.text_weak);
+            assert_eq!(
+                (p.error, p.warning, p.success),
+                (p.ui.error, p.ui.warning, p.ui.success)
+            );
+            assert_eq!(
+                (
+                    p.selection.a(),
+                    p.selection_inactive.a(),
+                    p.accent_muted.a()
+                ),
+                (95, 45, 48)
+            );
+            assert_eq!(p.overlay.a(), 150);
+            assert_ne!(p.line_highlight, p.bg, "{}", theme.name);
+        }
+        // Git marks don't depend on the theme.
+        let (a, b) = (
+            Palette::from_theme(&dark_theme()),
+            Palette::from_theme(&light_theme()),
+        );
+        assert_eq!(
+            (a.git_added, a.git_modified, a.git_removed),
+            (b.git_added, b.git_modified, b.git_removed)
+        );
     }
 
     #[test]
