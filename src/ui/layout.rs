@@ -199,6 +199,11 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
 
     let status = TopBottomPanel::bottom("status_bar")
         .exact_height(22.0)
+        .frame(
+            egui::Frame::new()
+                .fill(app.palette.ui.night_deep)
+                .inner_margin(egui::Margin::symmetric(8, 2)),
+        )
         .show(ctx, |ui| {
             let lsp_status = {
                 let ext = app
