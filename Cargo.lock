@@ -4427,8 +4427,8 @@ checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
 
 [[package]]
 name = "unicorns-ui"
-version = "0.2.0"
-source = "git+https://github.com/Ajustor/unicorns-ui?tag=v0.2.0#cb67e4fb458a3add1e8d6fb0c1267a77b324af35"
+version = "0.2.1"
+source = "git+https://github.com/Ajustor/unicorns-ui?tag=v0.2.1#3008a68170be7a6352cef7a3eab83c2c47be5ffa"
 dependencies = [
  "egui",
  "egui-phosphor",

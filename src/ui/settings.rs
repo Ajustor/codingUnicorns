@@ -1167,14 +1167,20 @@ mod tests {
         let (on, changed) = (Cell::new(false), Cell::new(false));
         let mut body = |ui: &mut egui::Ui| row(ui, &on, &changed);
         frame(&ctx, vec![], &mut body);
-        let switch = ctx.viewport(|vp| {
+        // The row is one widget; its switch (36x20) is drawn at its right end.
+        let row_rect = ctx.viewport(|vp| {
             let w = &vp.prev_pass.widgets;
             w.layer_ids()
                 .flat_map(|l| w.get_layer(l))
+                .filter(|r| r.sense.senses_click())
                 .map(|r| r.rect)
-                .find(|r| r.size() == egui::vec2(36.0, 20.0))
-                .expect("the switch")
+                .max_by(|a, b| a.width().total_cmp(&b.width()))
+                .expect("the setting row")
         });
+        let switch = egui::Rect::from_center_size(
+            egui::pos2(row_rect.right() - 18.0, row_rect.center().y),
+            egui::vec2(36.0, 20.0),
+        );
         press_at(&ctx, switch.center(), &mut body);
         assert!(changed.get());
         assert!(on.get());
