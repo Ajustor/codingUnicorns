@@ -37,8 +37,27 @@ impl StatusBar {
         let bg = palette.ui.night_deep;
         let ink = palette.ui.chrome_text_weak;
         let dot = |c: egui::Color32| unicorns_ui::color::readable_on(c, bg, 3.0);
+        // The LSP status: its dot in the status's color (3:1, a mark), the
+        // words in ink (4.5:1, text).
+        let lsp = |ui: &mut egui::Ui, color: egui::Color32, words: &str| {
+            let font_id = egui::TextStyle::Small.resolve(ui.style());
+            let mut job = egui::text::LayoutJob::default();
+            for (text, color) in [("⬤", dot(color)), (words, ink)] {
+                let format = egui::TextFormat {
+                    font_id: font_id.clone(),
+                    color,
+                    ..Default::default()
+                };
+                job.append(text, 0.0, format);
+            }
+            ui.label(job)
+        };
         let mut problems_clicked = false;
         egui::Frame::new().fill(bg).show(ui, |ui| {
+            // Separators drawn on the night blue, not on the panels.
+            let separator =
+                unicorns_ui::color::readable_on(crate::ui::theme::mix(bg, ink, 0.5), bg, 3.0);
+            ui.visuals_mut().widgets.noninteractive.bg_stroke.color = separator;
             ui.horizontal(|ui| {
                 ui.label(
                     egui::RichText::new(concat!("v", env!("CARGO_PKG_VERSION")))
@@ -135,46 +154,28 @@ impl StatusBar {
                     match lsp_status {
                         LspStatus::Inactive => {}
                         LspStatus::Connecting => {
-                            ui.label(
-                                egui::RichText::new("⬤ LSP")
-                                    .color(dot(palette.warning))
-                                    .small(),
-                            )
-                            .on_hover_text("Connecting to language server…");
+                            lsp(ui, palette.warning, " LSP")
+                                .on_hover_text("Connecting to language server…");
                             ui.separator();
                         }
                         LspStatus::Waiting(addr) => {
-                            ui.label(
-                                egui::RichText::new("⬤ LSP")
-                                    .color(dot(palette.warning))
-                                    .small(),
-                            )
-                            .on_hover_text(format!("Waiting for the language server at {addr}…"));
+                            lsp(ui, palette.warning, " LSP").on_hover_text(format!(
+                                "Waiting for the language server at {addr}…"
+                            ));
                             ui.separator();
                         }
                         LspStatus::Loading => {
-                            ui.label(
-                                egui::RichText::new("⬤ LSP loading…")
-                                    .color(dot(palette.warning))
-                                    .small(),
-                            )
-                            .on_hover_text("Language server is loading the project (indexing)…");
+                            lsp(ui, palette.warning, " LSP loading…").on_hover_text(
+                                "Language server is loading the project (indexing)…",
+                            );
                             ui.separator();
                         }
                         LspStatus::Ready => {
-                            ui.label(
-                                egui::RichText::new("⬤ LSP")
-                                    .color(dot(palette.success))
-                                    .small(),
-                            );
+                            lsp(ui, palette.success, " LSP");
                             ui.separator();
                         }
                         LspStatus::Error => {
-                            ui.label(
-                                egui::RichText::new("⬤ LSP")
-                                    .color(dot(palette.error))
-                                    .small(),
-                            );
+                            lsp(ui, palette.error, " LSP");
                             ui.separator();
                         }
                     }
@@ -233,6 +234,8 @@ mod tests {
         texts
     }
 
+    /// The fills of the rectangles, and each painted text section: its
+    /// text and color.
     fn fills_and_text_colors(
         shape: &egui::Shape,
         fills: &mut Vec<egui::Color32>,
@@ -241,8 +244,9 @@ mod tests {
         match shape {
             egui::Shape::Rect(r) => fills.push(r.fill),
             egui::Shape::Text(t) => {
-                if let Some(s) = t.galley.job.sections.first() {
-                    texts.push((t.galley.text().to_string(), s.format.color));
+                for s in &t.galley.job.sections {
+                    let text = t.galley.job.text[s.byte_range.clone()].to_string();
+                    texts.push((text, s.format.color));
                 }
             }
             egui::Shape::Vec(v) => v
@@ -275,11 +279,16 @@ mod tests {
             .find(|(t, _)| t == "Ln 1, Col 1")
             .expect("cursor shown");
         assert_eq!(ln.1, palette.ui.chrome_text_weak);
-        let lsp = texts
+        let dot = texts
             .iter()
-            .find(|(t, _)| t == "⬤ LSP")
+            .find(|(t, _)| t.trim() == "⬤")
             .expect("LSP dot shown");
-        assert!(unicorns_ui::color::contrast(lsp.1, palette.ui.night_deep) >= 3.0);
+        assert!(unicorns_ui::color::contrast(dot.1, palette.ui.night_deep) >= 3.0);
+        let words = texts
+            .iter()
+            .find(|(t, _)| t.trim() == "LSP")
+            .expect("LSP words shown");
+        assert_eq!(words.1, palette.ui.chrome_text_weak, "the words in ink");
     }
 
     #[test]
@@ -317,13 +326,42 @@ mod tests {
                     fills_and_text_colors(&c.shape, &mut fills, &mut texts);
                 }
                 assert!(texts.len() > 5, "{theme:?} {lsp:?}: {texts:?}");
+                // The dot and the words are sections of their own.
+                assert!(texts.iter().any(|(t, _)| t.trim() == "⬤"), "{texts:?}");
+                assert!(texts.iter().any(|(t, _)| t.trim().starts_with("LSP")));
                 for (text, color) in &texts {
-                    let min = if text.starts_with('⬤') { 3.0 } else { 4.5 };
+                    if text.trim().is_empty() {
+                        continue;
+                    }
+                    let min = if text.trim() == "⬤" { 3.0 } else { 4.5 };
                     let ratio = unicorns_ui::color::contrast(*color, bg);
                     assert!(ratio >= min, "{theme:?} {lsp:?} {text:?}: {ratio}");
                 }
+                // The separators show on the night blue.
+                let strokes = separator_strokes(&out);
+                assert!(!strokes.is_empty(), "{theme:?}: separators drawn");
+                for c in strokes {
+                    let ratio = unicorns_ui::color::contrast(c, bg);
+                    assert!(ratio >= 3.0, "{theme:?} separator {c:?}: {ratio:.2}");
+                }
             }
         }
+    }
+
+    /// The colors of the line segments painted (the separators).
+    fn separator_strokes(out: &egui::FullOutput) -> Vec<egui::Color32> {
+        fn walk(shape: &egui::Shape, out: &mut Vec<egui::Color32>) {
+            match shape {
+                egui::Shape::LineSegment { stroke, .. } => out.push(stroke.color),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        for c in &out.shapes {
+            walk(&c.shape, &mut found);
+        }
+        found
     }
 
     fn has(texts: &[String], s: &str) -> bool {

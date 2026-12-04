@@ -56,7 +56,7 @@ pub fn show(app: &mut CodingUnicorns, ctx: &egui::Context) {
                     actions = menus(ui, &recent);
                     ui.add_space(12.0);
                     open_git = project_and_branch(ui, project.as_deref(), &branch);
-                    if can_preview && preview_toggle(ui, preview_on) {
+                    if can_preview && preview_toggle(ui, preview_on, &p) {
                         actions.push(MenuAction::ToggleMarkdownPreview);
                     }
                 });
@@ -230,9 +230,9 @@ pub fn is_markdown(path: Option<&Path>) -> bool {
         })
 }
 
-/// The Markdown preview toggle, lit when on. True when clicked.
-fn preview_toggle(ui: &mut egui::Ui, on: bool) -> bool {
-    let p = unicorns_ui::Palette::of(ui);
+/// The Markdown preview toggle on the chrome of `p`, lit when on. True
+/// when clicked.
+fn preview_toggle(ui: &mut egui::Ui, on: bool, p: &unicorns_ui::Palette) -> bool {
     let color = if on {
         p.chrome_text
     } else {
@@ -355,6 +355,91 @@ mod tests {
             &mut body,
         );
         assert!(asked.contains(&MenuAction::ToggleSidebar), "{asked:?}");
+    }
+
+    #[test]
+    fn every_menu_entry_asks_for_its_action() {
+        use crate::keybinds::platform_label as label;
+        let table = [
+            (
+                "File",
+                label("New File          Ctrl+N"),
+                MenuAction::NewFile,
+            ),
+            (
+                "File",
+                label("Open Folder…     Ctrl+O"),
+                MenuAction::OpenFolder,
+            ),
+            (
+                "File",
+                label("Open File…  Ctrl+Shift+O"),
+                MenuAction::OpenFile,
+            ),
+            ("File", label("Save              Ctrl+S"), MenuAction::Save),
+            ("File", "Quit".into(), MenuAction::Quit),
+            (
+                "View",
+                label("Toggle Sidebar  Ctrl+B"),
+                MenuAction::ToggleSidebar,
+            ),
+            (
+                "View",
+                label("Toggle Terminal  Ctrl+`"),
+                MenuAction::ToggleTerminal,
+            ),
+            (
+                "View",
+                label("Command Palette  Ctrl+P"),
+                MenuAction::CommandPalette,
+            ),
+            (
+                "View",
+                label("Markdown Preview  Ctrl+Shift+V"),
+                MenuAction::ToggleMarkdownPreview,
+            ),
+            ("View", label("Settings   Ctrl+,"), MenuAction::Settings),
+            ("Git", "Refresh Status".into(), MenuAction::GitRefresh),
+            ("Help", "Report an Issue…".into(), MenuAction::ReportIssue),
+            ("Help", "Welcome Tour".into(), MenuAction::WelcomeTour),
+            (
+                "Help",
+                "Keyboard Shortcuts  F1".into(),
+                MenuAction::Shortcuts,
+            ),
+        ];
+        for (menu, entry, action) in table {
+            let mut bar = Bar::new();
+            let mut asked = Vec::new();
+            let mut body = |ui: &mut egui::Ui| asked.extend(menus(ui, &[]));
+            bar.click(menu, &mut body);
+            bar.click(&entry, &mut body);
+            assert_eq!(asked, [action], "{menu} > {entry}");
+        }
+    }
+
+    #[test]
+    fn the_preview_toggle_uses_the_palette_it_is_given() {
+        let p = unicorns_ui::Palette {
+            chrome_text: egui::Color32::from_rgb(250, 10, 10),
+            chrome_text_weak: egui::Color32::from_rgb(10, 10, 250),
+            ..unicorns_ui::Palette::family(egui::Theme::Dark)
+        };
+        for (on, expected) in [(true, p.chrome_text), (false, p.chrome_text_weak)] {
+            let ctx = egui::Context::default();
+            let out = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    preview_toggle(ui, on, &p);
+                });
+            });
+            let mut colors = Vec::new();
+            for c in &out.shapes {
+                if let egui::Shape::Text(t) = &c.shape {
+                    colors.extend(t.galley.job.sections.iter().map(|s| s.format.color));
+                }
+            }
+            assert_eq!(colors, [expected], "on: {on}");
+        }
     }
 
     #[test]

@@ -11,6 +11,43 @@ use std::path::PathBuf;
 
 use super::file_watch::{disk_matches, FileStamp};
 use super::CodingUnicorns;
+use crate::tabs::TabManager;
+
+/// What the right pane's bulk close did.
+#[derive(Debug, Default, PartialEq)]
+struct BulkClosed {
+    /// The file the pane shows next, when the one it showed was closed.
+    next: Option<PathBuf>,
+    /// Tabs kept open for their unsaved changes.
+    kept: usize,
+}
+
+/// Apply the bulk close requested from `tm2`'s tab menu (Close Others / to
+/// the Right / Saved / All), if any: the tabs it covers are closed but the
+/// unsaved one, as in the main pane; the tab the menu was opened on takes
+/// over when the shown one closed.
+fn take_bulk_close(tm2: &mut TabManager) -> Option<BulkClosed> {
+    let (scope, anchor) = tm2.bulk_close.take()?;
+    let active_before = tm2.active_tab;
+    let mut done = BulkClosed::default();
+    for id in tm2.ids_in_scope(scope, Some(anchor)) {
+        if tm2.tabs.iter().any(|t| t.id == id && t.is_modified) {
+            done.kept += 1;
+        } else {
+            tm2.close(id);
+        }
+    }
+    if tm2.active_tab != active_before {
+        if tm2.tabs.iter().any(|t| t.id == anchor) {
+            tm2.active_tab = Some(anchor);
+        }
+        done.next = tm2
+            .active_tab
+            .and_then(|a| tm2.tabs.iter().find(|t| t.id == a))
+            .map(|t| t.path.clone());
+    }
+    Some(done)
+}
 
 /// What closing the right pane's unsaved file was asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,6 +141,25 @@ impl CodingUnicorns {
                 e2.decoded_lossy = lossy;
             }
             self.record_pane2_stamp();
+        }
+    }
+
+    /// The bulk close asked from the right pane's tab menu: its tabs closed
+    /// and the next one shown (no tab left: the split closes on the next
+    /// frame).
+    pub(super) fn pane2_bulk_close(&mut self) {
+        let Some(done) = self.tab_manager2.as_mut().and_then(take_bulk_close) else {
+            return;
+        };
+        if let Some(path) = done.next {
+            self.open_file_in_pane2(path);
+        }
+        if done.kept > 0 {
+            let s = if done.kept == 1 { "" } else { "s" };
+            self.toast(format!(
+                "{} tab{s} with unsaved changes kept open",
+                done.kept
+            ));
         }
     }
 
@@ -226,5 +282,74 @@ impl CodingUnicorns {
                 self.toggle_split();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tabs::CloseScope;
+
+    fn pane(paths: &[&str]) -> (TabManager, Vec<usize>) {
+        let mut tm = TabManager::new();
+        let ids = paths
+            .iter()
+            .map(|p| tm.open(PathBuf::from(p), String::new()))
+            .collect();
+        (tm, ids)
+    }
+
+    fn paths(tm: &TabManager) -> Vec<String> {
+        tm.tabs
+            .iter()
+            .map(|t| t.path.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn without_a_request_nothing_closes() {
+        let (mut tm, _) = pane(&["a.rs", "b.rs"]);
+        assert_eq!(take_bulk_close(&mut tm), None);
+        assert_eq!(paths(&tm), ["a.rs", "b.rs"]);
+    }
+
+    #[test]
+    fn close_others_keeps_the_anchor_and_shows_it() {
+        let (mut tm, ids) = pane(&["a.rs", "b.rs", "c.rs"]);
+        assert_eq!(tm.active_tab, Some(ids[2]));
+        tm.bulk_close = Some((CloseScope::Others, ids[0]));
+        let done = take_bulk_close(&mut tm).unwrap();
+        assert_eq!(paths(&tm), ["a.rs"]);
+        assert_eq!(tm.active_tab, Some(ids[0]));
+        assert_eq!(done.next, Some(PathBuf::from("a.rs")));
+        assert_eq!(done.kept, 0);
+        assert!(tm.bulk_close.is_none(), "the request is consumed");
+    }
+
+    #[test]
+    fn the_unsaved_tab_is_kept_and_counted() {
+        let (mut tm, ids) = pane(&["a.rs", "b.rs", "c.rs"]);
+        tm.tabs[2].is_modified = true; // the shown one
+        tm.bulk_close = Some((CloseScope::All, ids[0]));
+        let done = take_bulk_close(&mut tm).unwrap();
+        assert_eq!(paths(&tm), ["c.rs"]);
+        assert_eq!(tm.active_tab, Some(ids[2]));
+        assert_eq!(done.next, None, "the shown file stays");
+        assert_eq!(done.kept, 1);
+    }
+
+    #[test]
+    fn close_to_the_right_and_saved() {
+        let (mut tm, ids) = pane(&["a.rs", "b.rs", "c.rs"]);
+        tm.active_tab = Some(ids[0]);
+        tm.bulk_close = Some((CloseScope::ToTheRight, ids[1]));
+        let done = take_bulk_close(&mut tm).unwrap();
+        assert_eq!(paths(&tm), ["a.rs", "b.rs"]);
+        assert_eq!(done, BulkClosed::default(), "the shown tab is still open");
+
+        tm.bulk_close = Some((CloseScope::All, ids[1]));
+        let done = take_bulk_close(&mut tm).unwrap();
+        assert!(tm.tabs.is_empty());
+        assert_eq!(done.next, None, "no tab left: the split closes");
     }
 }

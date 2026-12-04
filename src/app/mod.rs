@@ -1335,6 +1335,7 @@ impl eframe::App for CodingUnicorns {
         if let Some((scope, anchor)) = self.tab_manager.bulk_close.take() {
             self.close_tabs(scope, Some(anchor));
         }
+        self.pane2_bulk_close();
         self.drop_closed_pr_views();
         self.run_extension_actions(ctx);
         self.apply_gutter_breakpoint_clicks();

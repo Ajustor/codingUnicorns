@@ -309,22 +309,26 @@ impl TabManager {
         trailing: impl FnOnce(&mut egui::Ui),
     ) -> Option<PathBuf> {
         let labels: Vec<String> = self.tabs.iter().map(tab_label).collect();
+        let tooltips: Vec<String> = self.tabs.iter().map(tab_tooltip).collect();
         let icons: Vec<(&'static str, Option<egui::Color32>)> =
             self.tabs.iter().map(tab_icon).collect();
         let views: Vec<unicorns_ui::TabView> = self
             .tabs
             .iter()
             .zip(&labels)
+            .zip(&tooltips)
             .zip(&icons)
-            .map(|((t, label), (icon, icon_color))| unicorns_ui::TabView {
-                key: t.id as u64,
-                active: self.active_tab == Some(t.id),
-                label,
-                icon: Some(*icon),
-                icon_color: *icon_color,
-                modified: t.is_modified,
-                tooltip: None,
-            })
+            .map(
+                |(((t, label), tooltip), (icon, icon_color))| unicorns_ui::TabView {
+                    key: t.id as u64,
+                    active: self.active_tab == Some(t.id),
+                    label,
+                    icon: Some(*icon),
+                    icon_color: *icon_color,
+                    modified: t.is_modified,
+                    tooltip: Some(tooltip),
+                },
+            )
             .collect();
         let mut menu_close: Option<usize> = None;
         let mut bulk: Option<(CloseScope, usize)> = None;
@@ -394,6 +398,20 @@ fn tab_label(t: &Tab) -> String {
         format!("{} (deleted)", t.title)
     } else {
         t.title.clone()
+    }
+}
+
+/// What a tab shows on hover: its whole label (a long name is cut in the
+/// strip), the file's path for a file.
+fn tab_tooltip(t: &Tab) -> String {
+    if !t.is_file() {
+        return tab_label(t);
+    }
+    let path = t.path.display();
+    if t.is_deleted {
+        format!("{path} (deleted)")
+    } else {
+        path.to_string()
     }
 }
 
@@ -553,6 +571,29 @@ mod tests {
             tm.open(PathBuf::from(p), String::new());
         }
         tm
+    }
+
+    #[test]
+    fn a_tab_shows_its_full_label_on_hover() {
+        let path = PathBuf::from("src").join("deep").join("b.rs");
+        let mut tm = manager_with(&["a.rs"]);
+        tm.open(path.clone(), String::new());
+        tm.set_deleted(&path, true);
+        tm.open_settings();
+        let mut h = Harness::new();
+        h.frame(&mut tm, vec![]);
+        let tip = format!("{} (deleted)", path.display());
+        for (label, tip) in [("b.rs (deleted)", tip.as_str()), ("Settings", "Settings")] {
+            let at = h.rect_of(label).center();
+            for _ in 0..90 {
+                h.frame(&mut tm, vec![egui::Event::PointerMoved(at)]);
+            }
+            assert!(
+                h.texts.iter().any(|(t, _)| t == tip),
+                "{label}: the tooltip shows {tip:?}; have {:?}",
+                h.texts
+            );
+        }
     }
 
     #[test]
