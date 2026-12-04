@@ -171,11 +171,11 @@ impl Default for Spacing {
     }
 }
 
-/// The app's fonts: egui's defaults plus the Phosphor icons and a Symbola fallback.
+/// The app's fonts: the family's (unicorns-ui), plus a Symbola fallback and an installed Nerd Font for the terminal.
 pub fn app_fonts() -> egui::FontDefinitions {
-    // Load Phosphor icon font so sidebar icons render correctly
-    let mut fonts = egui::FontDefinitions::default();
-    egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+    // The family's: the system's UI font, egui's, the Phosphor icons. Reads
+    // the system's font from disk: built once at startup.
+    let mut fonts = unicorns_ui::fonts();
 
     // Add Symbola as a fallback so emoji and symbols (🦄, ●, ⚙, etc.) render correctly
     fonts.font_data.insert(
@@ -291,51 +291,35 @@ fn pick_nerd_font(
         .map(|(_, _, path)| path)
 }
 
-/// Rebuild the palette + spacing from config, push the matching egui `Visuals`
-/// and UI `text_styles` into the context, and return them for renderers to read.
-/// Called once per frame at the top of `layout::render`; cost is negligible.
+/// Install the theme's palettes (unicorns-ui's visuals, cheap: fonts are
+/// installed once at startup), keep the IDE's dense spacing and text sizes,
+/// and return the IDE's palette for the mode egui is in. Called once per
+/// frame at the top of `layout::render`.
 pub fn apply_theme(ctx: &egui::Context, config: &crate::config::Config) -> (Palette, Spacing) {
-    let p = Palette::from_theme(&config.theme);
-    let spacing = Spacing::default();
-
-    let mut v = if is_dark(p.bg) {
-        egui::Visuals::dark()
-    } else {
-        egui::Visuals::light()
-    };
-    v.panel_fill = p.surface;
-    v.window_fill = p.surface_raised;
-    v.extreme_bg_color = p.bg;
-    v.override_text_color = Some(p.text);
-    v.hyperlink_color = p.accent;
-    v.selection.bg_fill = p.selection;
-    v.selection.stroke = egui::Stroke::new(1.0_f32, p.accent);
-    v.widgets.inactive.weak_bg_fill = p.surface;
-    v.widgets.hovered.weak_bg_fill = p.border;
-    v.widgets.active.weak_bg_fill = p.border_strong;
-    v.window_stroke = egui::Stroke::new(1.0_f32, p.border);
-    ctx.set_visuals(v);
-
-    ctx.style_mut(|style| {
+    let (palettes, preference) = ui_palettes(&config.theme);
+    unicorns_ui::install_visuals(ctx, &palettes, preference);
+    // install_visuals sets the family's roomier spacing; an editor's lists
+    // and gutters keep egui's.
+    let dense = egui::style::Spacing::default();
+    ctx.all_styles_mut(|style| {
         use egui::{FontFamily, FontId, TextStyle};
-        style.text_styles.insert(
-            TextStyle::Small,
-            FontId::new(12.0, FontFamily::Proportional),
-        );
-        style
-            .text_styles
-            .insert(TextStyle::Body, FontId::new(13.0, FontFamily::Proportional));
-        style.text_styles.insert(
-            TextStyle::Button,
-            FontId::new(13.0, FontFamily::Proportional),
-        );
-        style.text_styles.insert(
-            TextStyle::Heading,
-            FontId::new(16.0, FontFamily::Proportional),
-        );
+        style.spacing.item_spacing = dense.item_spacing;
+        style.spacing.button_padding = dense.button_padding;
+        style.spacing.interact_size = dense.interact_size;
+        style.spacing.scroll = dense.scroll;
+        for (text_style, size) in [
+            (TextStyle::Small, 12.0),
+            (TextStyle::Body, 13.0),
+            (TextStyle::Button, 13.0),
+            (TextStyle::Heading, 16.0),
+        ] {
+            style
+                .text_styles
+                .insert(text_style, FontId::new(size, FontFamily::Proportional));
+        }
     });
-
-    (p, spacing)
+    let p = Palette::from_ui(unicorns_ui::Palette::of_ctx(ctx, ctx.theme()));
+    (p, Spacing::default())
 }
 
 #[cfg(test)]
@@ -516,26 +500,43 @@ mod tests {
     }
 
     #[test]
-    fn apply_theme_dark_config_sets_visuals_and_fonts() {
+    fn app_fonts_extend_the_familys() {
+        let f = app_fonts();
+        assert!(f.font_data.keys().any(|k| k.contains("phosphor")));
+        let prop = &f.families[&egui::FontFamily::Proportional];
+        assert_eq!(prop.last().map(String::as_str), Some("Symbola"));
+        let mono = &f.families[&egui::FontFamily::Monospace];
+        assert_eq!(mono.last().map(String::as_str), Some("Symbola"));
+        if unicorns_ui::system_font::load().is_some() {
+            assert_eq!(prop[0], "system", "the system's UI font comes first");
+        }
+    }
+
+    #[test]
+    fn apply_theme_installs_the_familys_look_by_default() {
         let ctx = egui::Context::default();
-        let config = crate::config::Config::default();
-        let (p, s) = apply_theme(&ctx, &config);
-        assert_eq!(p.bg, unicorns_ui::Palette::family(egui::Theme::Dark).bg);
+        let (p, s) = apply_theme(&ctx, &crate::config::Config::default());
+        let family = unicorns_ui::Palette::family(egui::Theme::Dark);
+        assert_eq!(p.ui, family);
         assert_eq!(s.md, Spacing::default().md);
+        assert_eq!(
+            unicorns_ui::Palette::of_ctx(&ctx, egui::Theme::Light),
+            unicorns_ui::Palette::family(egui::Theme::Light)
+        );
         let style = ctx.style();
         let v = &style.visuals;
         assert!(v.dark_mode);
-        assert_eq!(v.panel_fill, p.surface);
-        assert_eq!(v.window_fill, p.surface_raised);
-        assert_eq!(v.extreme_bg_color, p.bg);
-        assert_eq!(v.override_text_color, Some(p.text));
-        assert_eq!(v.hyperlink_color, p.accent);
-        assert_eq!(v.selection.bg_fill, p.selection);
-        assert_eq!(v.selection.stroke.color, p.accent);
-        assert_eq!(v.widgets.inactive.weak_bg_fill, p.surface);
-        assert_eq!(v.widgets.hovered.weak_bg_fill, p.border);
-        assert_eq!(v.widgets.active.weak_bg_fill, p.border_strong);
-        assert_eq!(v.window_stroke.color, p.border);
+        assert_eq!(v.panel_fill, family.panel);
+        assert_eq!(v.override_text_color, Some(family.text));
+        assert_eq!(
+            v.widgets.inactive.corner_radius,
+            egui::CornerRadius::same(8)
+        );
+        // The IDE keeps egui's denser spacing and its own text sizes.
+        let dense = egui::style::Spacing::default();
+        assert_eq!(style.spacing.item_spacing, dense.item_spacing);
+        assert_eq!(style.spacing.button_padding, dense.button_padding);
+        assert_eq!(style.spacing.interact_size, dense.interact_size);
         use egui::TextStyle;
         let size = |ts: TextStyle| style.text_styles[&ts].size;
         assert_eq!(size(TextStyle::Small), 12.0);
@@ -545,7 +546,7 @@ mod tests {
     }
 
     #[test]
-    fn apply_theme_light_config_uses_light_visuals() {
+    fn apply_theme_holds_a_light_preset_to_light() {
         let ctx = egui::Context::default();
         let config = crate::config::Config {
             theme: light_theme(),
@@ -554,7 +555,25 @@ mod tests {
         let (p, _) = apply_theme(&ctx, &config);
         let style = ctx.style();
         assert!(!style.visuals.dark_mode);
-        assert_eq!(style.visuals.panel_fill, p.surface);
+        assert!(!p.ui.dark);
+        assert_eq!(p.bg, Color32::from_rgb(246, 246, 246));
+        assert_eq!(style.visuals.panel_fill, p.ui.panel);
+    }
+
+    #[test]
+    fn apply_theme_follows_the_system_for_the_unicorns_theme() {
+        let ctx = egui::Context::default();
+        let config = crate::config::Config::default();
+        let raw = egui::RawInput {
+            system_theme: Some(egui::Theme::Light),
+            ..Default::default()
+        };
+        let mut p = None;
+        let _ = ctx.run(raw, |ctx| p = Some(apply_theme(ctx, &config).0));
+        assert_eq!(
+            p.unwrap().ui,
+            unicorns_ui::Palette::family(egui::Theme::Light)
+        );
     }
 
     fn preset(name: &str, bg: [u8; 3], fg: [u8; 3], accent: [u8; 3]) -> crate::config::Theme {

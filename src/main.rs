@@ -279,7 +279,14 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(|cc| {
             launch_log::step("window created, loading the app");
-            cc.egui_ctx.set_fonts(ui::theme::app_fonts());
+            // Fonts once (the system's is read from disk); the theme's
+            // palettes are installed again each frame by `ui::theme::apply_theme`.
+            unicorns_ui::install_with_fonts(
+                &cc.egui_ctx,
+                &unicorns_ui::Palettes::family(),
+                egui::ThemePreference::System,
+                ui::theme::app_fonts(),
+            );
             // Before the app creates its first terminal.
             terminal::set_output_waker(cc.egui_ctx.clone());
 
