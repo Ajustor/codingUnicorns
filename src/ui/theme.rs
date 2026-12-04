@@ -26,7 +26,7 @@ pub(crate) fn on(c: Color32) -> Color32 {
     }
 }
 
-/// Semantic colours derived from the 3-colour `config::Theme` seed.
+/// The IDE's semantic colours, derived from the crate palette in `ui`.
 /// Single source of truth for UI rendering. `Copy` so renderers can take it by value.
 #[derive(Clone, Copy)]
 pub struct Palette {
@@ -132,7 +132,8 @@ impl Palette {
             on_accent: on(ui.accent),
             error: ui.error,
             warning: ui.warning,
-            info: Color32::from_rgb(86, 156, 214),
+            // Readable as text on the panels, light themes included.
+            info: unicorns_ui::color::readable_on(Color32::from_rgb(86, 156, 214), ui.panel, 3.0),
             success: ui.success,
             hint: ui.text_weak,
             git_added: Color32::from_rgb(80, 200, 80),
@@ -677,6 +678,19 @@ mod tests {
             );
             assert_eq!(p.overlay.a(), 150);
             assert_ne!(p.line_highlight, p.bg, "{}", theme.name);
+            assert_eq!(p.on_accent, on(p.accent), "{}", theme.name);
+            // Hovering lifts the accent away from the background.
+            let sum = |c: Color32| c.r() as u32 + c.g() as u32 + c.b() as u32;
+            if p.ui.dark {
+                assert!(sum(p.accent_hover) > sum(p.accent), "{}", theme.name);
+            } else {
+                assert!(sum(p.accent_hover) < sum(p.accent), "{}", theme.name);
+            }
+            assert!(
+                unicorns_ui::color::contrast(p.info, p.ui.panel) >= 3.0,
+                "{}",
+                theme.name
+            );
         }
         // Git marks don't depend on the theme.
         let (a, b) = (
