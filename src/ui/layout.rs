@@ -21,18 +21,33 @@ pub enum SidebarTab {
     Module(String),
 }
 
-/// Icon button at the right end of a tab bar (`tab_rect`). True when clicked.
-fn tab_bar_button(ui: &mut egui::Ui, tab_rect: egui::Rect, icon: &str, tooltip: &str) -> bool {
-    let rect = egui::Rect::from_min_size(
-        egui::pos2(tab_rect.right() - 30.0, tab_rect.top() + 3.0),
-        egui::vec2(26.0, 26.0),
-    );
-    ui.put(
-        rect,
-        egui::Button::new(RichText::new(icon).size(15.0)).frame(false),
-    )
-    .on_hover_text(tooltip)
-    .clicked()
+/// A pane's tabs on the panel color, `trailing` (the split button) after
+/// them. Returns the file to open, as [`crate::tabs::TabManager::show`].
+fn pane_tabs(
+    ui: &mut egui::Ui,
+    tabs: &mut crate::tabs::TabManager,
+    pane: usize,
+    p: &unicorns_ui::Palette,
+    trailing: impl FnOnce(&mut egui::Ui),
+) -> Option<std::path::PathBuf> {
+    egui::Frame::new()
+        .fill(p.panel)
+        .inner_margin(egui::Margin {
+            left: 4,
+            right: 4,
+            top: 4,
+            bottom: 0,
+        })
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            tabs.show(ui, egui::Id::new("editor_tabs").with(pane), p, trailing)
+        })
+        .inner
+}
+
+/// An icon button after a pane's tabs. True when clicked.
+fn pane_button(ui: &mut egui::Ui, icon: &str, tooltip: &str) -> bool {
+    unicorns_ui::kit::icon_button(ui, RichText::new(icon).size(15.0), tooltip).clicked()
 }
 
 /// Activity bar button: hover/active background, active border, icon.
@@ -1211,20 +1226,9 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                 }
 
                 if !app.tab_manager.tabs.is_empty() {
-                    let (tab_rect, _) = left_ui.allocate_exact_size(
-                        egui::vec2(left_ui.available_width(), 32.0),
-                        egui::Sense::hover(),
-                    );
-                    left_ui
-                        .painter()
-                        .rect_filled(tab_rect, 0.0, app.palette.ui.panel);
-                    let mut tab_ui = left_ui.new_child(
-                        egui::UiBuilder::new()
-                            .max_rect(tab_rect)
-                            .layout(*left_ui.layout()),
-                    );
-                    tab_ui.spacing_mut().item_spacing = egui::vec2(4.0, 0.0);
-                    if let Some(path) = app.tab_manager.show(&mut tab_ui) {
+                    let p = app.palette.ui;
+                    if let Some(path) = pane_tabs(&mut left_ui, &mut app.tab_manager, 0, &p, |_| {})
+                    {
                         app.active_pane = 0;
                         app.open_file(path);
                     } else if app.tab_manager.tabs.is_empty() && app.editor.current_path.is_some() {
@@ -1335,29 +1339,15 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                 let mut close_split = false;
                 if let Some(ref mut tm2) = app.tab_manager2 {
                     if !tm2.tabs.is_empty() {
-                        let (tab_rect2, _) = right_ui.allocate_exact_size(
-                            egui::vec2(right_ui.available_width(), 32.0),
-                            egui::Sense::hover(),
-                        );
-                        right_ui
-                            .painter()
-                            .rect_filled(tab_rect2, 0.0, app.palette.ui.panel);
-                        let mut tab_ui2 = right_ui.new_child(
-                            egui::UiBuilder::new()
-                                .max_rect(tab_rect2.with_max_x(tab_rect2.right() - 34.0))
-                                .layout(*right_ui.layout()),
-                        );
-                        tab_ui2.spacing_mut().item_spacing = egui::vec2(4.0, 0.0);
-                        if let Some(path) = tm2.show(&mut tab_ui2) {
+                        let p = app.palette.ui;
+                        let close_tip = crate::keybinds::platform_label("Close split (Ctrl+\\)");
+                        if let Some(path) = pane_tabs(&mut right_ui, tm2, 1, &p, |ui| {
+                            close_split =
+                                pane_button(ui, egui_phosphor::regular::X_SQUARE, &close_tip);
+                        }) {
                             app.active_pane = 1;
                             open_path_pane2 = Some(path);
                         }
-                        close_split = tab_bar_button(
-                            &mut right_ui,
-                            tab_rect2,
-                            egui_phosphor::regular::X_SQUARE,
-                            &crate::keybinds::platform_label("Close split (Ctrl+\\)"),
-                        );
                     }
                 }
                 if close_split {
@@ -1412,32 +1402,22 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
             } else {
                 // ── Single pane (existing behavior) ────────────────────────
                 if !app.tab_manager.tabs.is_empty() {
-                    // Draw the tab bar background explicitly to fill the full allocated height
-                    let (tab_rect, _) = ui.allocate_exact_size(
-                        egui::vec2(ui.available_width(), 32.0),
-                        egui::Sense::hover(),
-                    );
-                    ui.painter()
-                        .rect_filled(tab_rect, 0.0, app.palette.ui.panel);
-                    // The tabs stop short of the split button at the right end.
-                    let mut tab_ui = ui.new_child(
-                        egui::UiBuilder::new()
-                            .max_rect(tab_rect.with_max_x(tab_rect.right() - 34.0))
-                            .layout(*ui.layout()),
-                    );
-                    tab_ui.spacing_mut().item_spacing = egui::vec2(4.0, 0.0);
-                    if let Some(path) = app.tab_manager.show(&mut tab_ui) {
+                    let p = app.palette.ui;
+                    let split_tip = crate::keybinds::platform_label("Split editor (Ctrl+\\)");
+                    let mut split = false;
+                    if let Some(path) = pane_tabs(ui, &mut app.tab_manager, 0, &p, |ui| {
+                        split = pane_button(
+                            ui,
+                            egui_phosphor::regular::SQUARE_SPLIT_HORIZONTAL,
+                            &split_tip,
+                        );
+                    }) {
                         app.open_file(path);
                     } else if app.tab_manager.tabs.is_empty() && app.editor.current_path.is_some() {
                         // Last tab was closed via × — clear the editor so the welcome screen appears.
                         app.load_active_tab();
                     }
-                    if tab_bar_button(
-                        ui,
-                        tab_rect,
-                        egui_phosphor::regular::SQUARE_SPLIT_HORIZONTAL,
-                        &crate::keybinds::platform_label("Split editor (Ctrl+\\)"),
-                    ) {
+                    if split {
                         app.toggle_split();
                     }
                     // Keep settings_panel.open in sync with whether a settings tab exists
