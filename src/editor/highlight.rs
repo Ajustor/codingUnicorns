@@ -36,6 +36,13 @@ impl TokenKind {
             TokenKind::Property => egui::Color32::from_rgb(156, 220, 254),
         }
     }
+
+    /// The token's color drawn on `bg`: as is when it reads there (4.5:1),
+    /// else moved toward black or white until it does. Only the color drawn
+    /// on that background changes.
+    pub fn color_on(self, bg: egui::Color32) -> egui::Color32 {
+        unicorns_ui::color::readable_on(self.color(), bg, 4.5)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -244,6 +251,38 @@ mod tests {
     use crate::plugin::Plugin;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+
+    #[test]
+    fn token_colors_read_on_the_unicorns_editor_backgrounds() {
+        use TokenKind::*;
+        let all = [
+            Keyword,
+            KeywordType,
+            String,
+            Comment,
+            Number,
+            Function,
+            Macro,
+            Normal,
+            Class,
+            TypeParam,
+            Operator,
+            Property,
+        ];
+        for theme in [egui::Theme::Dark, egui::Theme::Light] {
+            let bg = unicorns_ui::Palette::family(theme).bg;
+            for kind in all {
+                let c = kind.color_on(bg);
+                let ratio = unicorns_ui::color::contrast(c, bg);
+                assert!(ratio >= 4.5, "{kind:?} on {theme:?}: {ratio:.2}");
+            }
+        }
+        // Already readable on the dark background: unchanged there.
+        let dark = unicorns_ui::Palette::family(egui::Theme::Dark).bg;
+        for kind in all {
+            assert_eq!(kind.color_on(dark), kind.color(), "{kind:?}");
+        }
+    }
 
     fn tok(text: &str, kind: TokenKind) -> Token {
         Token {

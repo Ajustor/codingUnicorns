@@ -122,7 +122,7 @@ fn append_with_inlays(
     for tok in tokens {
         let format = egui::TextFormat {
             font_id: font_id.clone(),
-            color: tok.kind.color(),
+            color: tok.kind.color_on(palette.bg),
             ..Default::default()
         };
         let mut piece = String::new();
@@ -3238,7 +3238,7 @@ impl Editor {
                                 0.0,
                                 egui::TextFormat {
                                     font_id: font_id.clone(),
-                                    color: tok.kind.color(),
+                                    color: tok.kind.color_on(palette.bg),
                                     ..Default::default()
                                 },
                             );
@@ -3679,7 +3679,7 @@ impl Editor {
                             0.0,
                             egui::TextFormat {
                                 font_id: font_id.clone(),
-                                color: tok.kind.color(),
+                                color: tok.kind.color_on(palette.bg),
                                 ..Default::default()
                             },
                         );
@@ -4056,7 +4056,7 @@ impl Editor {
                                                         0.0,
                                                         egui::TextFormat {
                                                             font_id: egui::FontId::monospace(13.0),
-                                                            color: tok.kind.color(),
+                                                            color: tok.kind.color_on(palette.bg),
                                                             ..Default::default()
                                                         },
                                                     );
