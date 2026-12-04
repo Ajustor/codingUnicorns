@@ -281,12 +281,21 @@ pub(crate) fn read_messages<R: BufRead>(mut reader: R, tx: &Sender<Value>) {
             break;
         }
 
+        crate::fatal_log::note(&format!("lsp: reading a {content_length}-byte message"));
         let mut buf = vec![0u8; content_length];
         if reader.read_exact(&mut buf).is_err() {
             break;
         }
 
         if let Ok(msg) = serde_json::from_slice::<Value>(&buf) {
+            let what = msg
+                .get("method")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("response {}", msg.get("id").unwrap_or(&Value::Null)));
+            crate::fatal_log::note(&format!(
+                "lsp: last message {what} ({content_length} bytes)"
+            ));
             let _ = tx.send(msg);
         }
     }
