@@ -273,6 +273,10 @@ pub struct Config {
     /// existed counts as seen: only fresh installs get it on first launch.
     #[serde(default = "default_true")]
     pub tour_seen: bool,
+    /// Whether the theme went through [`Config::migrate_theme`]. A config
+    /// written before the Unicorns theme lacks it.
+    #[serde(default)]
+    pub theme_migrated: bool,
     /// Relay receiving "Report an Issue" submissions (see `relay/notion-reports`).
     #[serde(default = "default_report_url")]
     pub report_url: String,
@@ -348,7 +352,11 @@ fn default_claude_binary() -> String {
     "claude".to_string()
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// The family's theme (unicorns-ui's palette, following the system's light
+/// or dark mode), the default. Its seed colors are unused.
+pub const UNICORNS_THEME: &str = "unicorns";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Theme {
     pub name: String,
@@ -357,13 +365,22 @@ pub struct Theme {
     pub accent: [u8; 3],
 }
 
+impl Theme {
+    /// The default theme up to 0.30: `dark` with these seed colors.
+    const OLD_DEFAULT: (&'static str, [u8; 3], [u8; 3], [u8; 3]) =
+        ("dark", [30, 30, 30], [212, 212, 212], [0, 122, 204]);
+}
+
 impl Default for Theme {
     fn default() -> Self {
+        let (_, background, foreground, accent) = Self::OLD_DEFAULT;
         Self {
-            name: "dark".to_string(),
-            background: [30, 30, 30],
-            foreground: [212, 212, 212],
-            accent: [0, 122, 204],
+            name: UNICORNS_THEME.to_string(),
+            // Unused by the Unicorns theme. The former default's, so that a
+            // partial `[theme]` section reads as it did.
+            background,
+            foreground,
+            accent,
         }
     }
 }
@@ -462,6 +479,7 @@ impl Default for Config {
             recent_commands: Vec::new(),
             extensions: ExtensionsConfig::default(),
             tour_seen: false,
+            theme_migrated: true,
             report_url: default_report_url(),
             github_token: String::new(),
         }
@@ -484,8 +502,11 @@ impl Config {
         let Ok(content) = std::fs::read_to_string(path) else {
             return Self::default();
         };
-        match toml::from_str(&content) {
-            Ok(config) => config,
+        match toml::from_str::<Self>(&content) {
+            Ok(mut config) => {
+                config.migrate_theme();
+                config
+            }
             Err(e) => {
                 // The next save rewrites the file with defaults: keep a copy
                 // of what the user had so nothing is lost for good.
@@ -518,6 +539,25 @@ impl Config {
         }
         if let Ok(content) = toml::to_string_pretty(self) {
             let _ = std::fs::write(path, content);
+        }
+    }
+
+    /// Once per config: the former default theme (`dark` with its own seed
+    /// colors) becomes the family's, `unicorns`. Any other theme, a `dark`
+    /// with changed colors included, is kept.
+    pub fn migrate_theme(&mut self) {
+        if self.theme_migrated {
+            return;
+        }
+        self.theme_migrated = true;
+        let t = &self.theme;
+        let (name, background, foreground, accent) = Theme::OLD_DEFAULT;
+        if t.name == name
+            && t.background == background
+            && t.foreground == foreground
+            && t.accent == accent
+        {
+            self.theme = Theme::default();
         }
     }
 
@@ -778,8 +818,9 @@ mod tests {
     #[test]
     fn default_config_values() {
         let c = Config::default();
-        assert_eq!(c.theme.name, "dark");
+        assert_eq!(c.theme.name, "unicorns");
         assert_eq!(c.theme.background, [30, 30, 30]);
+        assert!(c.theme_migrated, "a fresh config has nothing to migrate");
         assert_eq!(c.editor.tab_size, 4);
         assert!(c.editor.insert_spaces);
         assert!(!c.editor.word_wrap);
@@ -913,6 +954,65 @@ mod tests {
         );
     }
 
+    /// A config saved with the default theme of 0.30 and earlier.
+    const OLD_DEFAULT_THEME: &str = "[theme]
+name = \"dark\"
+background = [30, 30, 30]
+                                     foreground = [212, 212, 212]
+accent = [0, 122, 204]
+";
+
+    #[test]
+    fn the_old_default_theme_becomes_unicorns_once() {
+        let mut c: Config = toml::from_str(OLD_DEFAULT_THEME).unwrap();
+        assert!(!c.theme_migrated, "written before the Unicorns theme");
+        c.migrate_theme();
+        assert_eq!(c.theme, Theme::default());
+        assert!(c.theme_migrated);
+        // Dark picked again later stays Dark.
+        c.theme.name = "dark".into();
+        c.migrate_theme();
+        assert_eq!(c.theme.name, "dark");
+    }
+
+    #[test]
+    fn other_saved_themes_are_kept() {
+        let kept = [
+            ("dark", [31, 30, 30]),
+            ("monokai", [39, 40, 34]),
+            ("solarized-dark", [0, 43, 54]),
+            ("one-dark", [40, 44, 52]),
+            ("light", [246, 246, 246]),
+            ("custom", [30, 30, 30]),
+        ];
+        for (name, background) in kept {
+            let mut c = Config {
+                theme: Theme {
+                    name: name.into(),
+                    background,
+                    ..Theme::default()
+                },
+                theme_migrated: false,
+                ..Config::default()
+            };
+            let before = c.theme.clone();
+            c.migrate_theme();
+            assert_eq!(c.theme, before, "{name}");
+        }
+    }
+
+    #[test]
+    fn loading_migrates_and_saving_remembers_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, OLD_DEFAULT_THEME).unwrap();
+        let c = Config::load_from(&path);
+        assert_eq!(c.theme.name, "unicorns");
+        c.save_to(&path);
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("theme_migrated = true"), "{saved}");
+    }
+
     #[test]
     fn welcome_tour_only_for_fresh_installs() {
         assert!(!Config::default().tour_seen, "no config file: first launch");
@@ -941,7 +1041,7 @@ mod tests {
     fn load_from_missing_or_corrupt_file_falls_back_to_defaults() {
         let dir = tempfile::tempdir().unwrap();
         let missing = Config::load_from(&dir.path().join("nope.toml"));
-        assert_eq!(missing.theme.name, "dark");
+        assert_eq!(missing.theme.name, "unicorns");
 
         let corrupt = dir.path().join("bad.toml");
         std::fs::write(&corrupt, "this is = = not toml [").unwrap();
