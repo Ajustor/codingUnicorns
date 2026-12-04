@@ -8,6 +8,15 @@ de mise à jour de l'application : les deux fichiers évoluent ensemble.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les
 numéros de version suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [0.30.2] - 2026-12-04
+
+### Corrigé
+
+- L'application ne se ferme plus quelques secondes après l'ouverture d'un
+  fichier modifié localement : le blame en ligne lisait un auteur que git laisse
+  vide quand une modification tombe au milieu d'un bloc de lignes d'un même
+  commit.
+
 ## [0.30.1] - 2026-12-04
 
 ### Corrigé

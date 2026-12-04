@@ -8,6 +8,14 @@ translation, [`CHANGELOG.fr.md`](CHANGELOG.fr.md), is kept in step with it.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.30.2] - 2026-12-04
+
+### Fixed
+
+- The app no longer closes a few seconds after opening a file with local
+  changes: inline blame read an author that git leaves empty when a change
+  falls inside a block of lines from one commit.
+
 ## [0.30.1] - 2026-12-04
 
 ### Fixed
