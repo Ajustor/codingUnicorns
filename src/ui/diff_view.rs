@@ -4,7 +4,7 @@
 
 use super::diff_layout::{DiffLayout, Item, Placement, HEADER_HEIGHT};
 use super::theme::Palette;
-use crate::editor::highlight::{Highlighter, Token, TokenKind};
+use crate::editor::highlight::{Highlighter, SyntaxColors, Token, TokenKind};
 use crate::editor::{MAX_TOKENIZED_LINE_CHARS, VIEWPORT_THRESHOLD};
 use crate::git::compare::{DiffContent, DiffRow, FileDiff, FileDiffKind, TextDiff};
 use crate::github::{ReviewThread, Side};
@@ -294,10 +294,13 @@ impl DiffView {
         let Some(layout) = layout.as_mut() else {
             return Vec::new();
         };
+        let p = &input.palette;
         let metrics = Metrics {
-            p: &input.palette,
+            p,
             font: &font,
             char_width,
+            syntax: [LineKind::Context, LineKind::Removed, LineKind::Added]
+                .map(|kind| CellSyntax::of(p, kind)),
         };
         let now = ui.input(|i| i.time);
         let mut events = Vec::new();
@@ -785,6 +788,54 @@ struct Metrics<'a> {
     font: &'a FontId,
     /// Width of a monospace char.
     char_width: f32,
+    /// Token colours of the context, removed and added lines.
+    syntax: [CellSyntax; 3],
+}
+
+impl Metrics<'_> {
+    fn syntax(&self, kind: LineKind) -> CellSyntax {
+        self.syntax[kind as usize]
+    }
+}
+
+/// Token colours of a line, readable on what is drawn behind its text.
+#[derive(Clone, Copy)]
+struct CellSyntax {
+    /// On the line's background.
+    row: SyntaxColors,
+    /// On the background of its changed words.
+    marked: SyntaxColors,
+}
+
+impl CellSyntax {
+    /// For a line of `kind`: its fills over the editor background, where
+    /// the diff is drawn.
+    fn of(p: &Palette, kind: LineKind) -> Self {
+        let (row, strong, _) = row_fills(p, kind);
+        let behind = p.bg.blend(row);
+        Self {
+            row: SyntaxColors::on(behind),
+            marked: SyntaxColors::on(behind.blend(strong)),
+        }
+    }
+}
+
+/// The background of a line of `kind`, the one of its changed words, and
+/// its marker.
+fn row_fills(p: &Palette, kind: LineKind) -> (Color32, Color32, &'static str) {
+    match kind {
+        LineKind::Context => (Color32::TRANSPARENT, Color32::TRANSPARENT, ""),
+        LineKind::Removed => (
+            p.git_removed.gamma_multiply(0.15),
+            p.git_removed.gamma_multiply(0.45),
+            "−",
+        ),
+        LineKind::Added => (
+            p.git_added.gamma_multiply(0.15),
+            p.git_added.gamma_multiply(0.45),
+            "+",
+        ),
+    }
 }
 
 /// Where and what row is drawn.
@@ -902,19 +953,7 @@ fn side_cell(
         painter.rect_filled(rect, 0.0, p.surface);
         return resp;
     };
-    let (bg, strong, marker) = match line.kind {
-        LineKind::Context => (Color32::TRANSPARENT, Color32::TRANSPARENT, ""),
-        LineKind::Removed => (
-            p.git_removed.gamma_multiply(0.15),
-            p.git_removed.gamma_multiply(0.45),
-            "−",
-        ),
-        LineKind::Added => (
-            p.git_added.gamma_multiply(0.15),
-            p.git_added.gamma_multiply(0.45),
-            "+",
-        ),
-    };
+    let (bg, strong, marker) = row_fills(p, line.kind);
     painter.rect_filled(rect, 0.0, bg);
     let gutter = gutter_width(line.digits, m.char_width);
     let y = rect.center().y;
@@ -941,6 +980,7 @@ fn side_cell(
         strong,
         plain: p.text,
         max_bytes: shown,
+        syntax: m.syntax(line.kind),
     };
     let galley = ui.fonts(|f| f.layout_job(line_job(line.text, line.tokens, line.changed, &style)));
     let clipped = shown < line.text.len() || left + galley.size().x > rect.right();
@@ -973,6 +1013,8 @@ struct LineStyle {
     plain: Color32,
     /// Only the first `max_bytes` of the line are laid out.
     max_bytes: usize,
+    /// Colours of the other tokens.
+    syntax: CellSyntax,
 }
 
 /// The layout of one line: token colours, and a `strong` background on the
@@ -1003,23 +1045,28 @@ fn line_job(
         if text.get(pos..end) != Some(t.text.as_str()) {
             return plain();
         }
-        let color = match t.kind {
-            TokenKind::Normal | TokenKind::Operator => style.plain,
-            kind => kind.color(),
+        let kind = match t.kind {
+            TokenKind::Normal | TokenKind::Operator => None,
+            kind => Some(kind),
         };
-        spans.push((pos..end.min(limit), color));
+        spans.push((pos..end.min(limit), kind));
         pos = end;
     }
     if pos < limit {
         return plain();
     }
     let mut job = LayoutJob::default();
-    for (range, color) in spans {
+    for (range, kind) in spans {
         let mut start = range.start;
         while start < range.end {
             let (end, marked) = next_boundary(start, range.end, changed);
             let Some(part) = text.get(start..end) else {
                 return plain();
+            };
+            let color = match kind {
+                None => style.plain,
+                Some(kind) if marked => style.syntax.marked.get(kind),
+                Some(kind) => style.syntax.row.get(kind),
             };
             job.append(part, 0.0, format_of(style, color, marked));
             start = end;
@@ -1137,12 +1184,20 @@ mod tests {
     use crate::github::api::thread;
     use std::collections::HashMap;
 
+    /// Background behind the text of the test lines: a light one, where the
+    /// tokens' own colors do not all read.
+    const LINE_BG: Color32 = Color32::WHITE;
+
     fn style(strong: Color32, plain: Color32, max_bytes: usize) -> LineStyle {
         LineStyle {
             font: FontId::monospace(12.0),
             strong,
             plain,
             max_bytes,
+            syntax: CellSyntax {
+                row: SyntaxColors::on(LINE_BG),
+                marked: SyntaxColors::on(LINE_BG.blend(strong)),
+            },
         }
     }
 
@@ -1180,12 +1235,68 @@ mod tests {
             parts(&job, Color32::RED),
             vec![("let", false), (" ", false), ("y", true), (" = 1;", false)]
         );
-        assert_eq!(job.sections[0].format.color, TokenKind::Keyword.color());
+        assert_eq!(
+            job.sections[0].format.color,
+            TokenKind::Keyword.color_on(LINE_BG),
+            "the keyword's colour, readable on the line"
+        );
         assert_eq!(
             job.sections[1].format.color,
             Color32::GOLD,
             "normal text takes the theme's colour"
         );
+    }
+
+    #[test]
+    fn changed_tokens_take_their_colour_on_the_strong_background() {
+        let tokens = vec![
+            Token {
+                text: "let".into(),
+                kind: TokenKind::Keyword,
+            },
+            Token {
+                text: " y".into(),
+                kind: TokenKind::Normal,
+            },
+        ];
+        let strong = Color32::from_rgb(40, 40, 120);
+        let job = line_job(
+            "let y",
+            &tokens,
+            std::slice::from_ref(&(1..2)),
+            &style(strong, Color32::GOLD, usize::MAX),
+        );
+        assert_eq!(
+            parts(&job, strong),
+            vec![("l", false), ("e", true), ("t", false), (" y", false)]
+        );
+        let on_line = TokenKind::Keyword.color_on(LINE_BG);
+        let on_strong = TokenKind::Keyword.color_on(LINE_BG.blend(strong));
+        assert_ne!(on_line, on_strong);
+        assert_eq!(job.sections[0].format.color, on_line);
+        assert_eq!(job.sections[1].format.color, on_strong);
+        assert_eq!(job.sections[2].format.color, on_line);
+    }
+
+    #[test]
+    fn cell_syntax_reads_on_the_row_and_changed_word_fills() {
+        for theme in [egui::Theme::Dark, egui::Theme::Light] {
+            let p = Palette::from_ui(unicorns_ui::Palette::family(theme));
+            for kind in [LineKind::Context, LineKind::Removed, LineKind::Added] {
+                let (row, strong, _) = row_fills(&p, kind);
+                // The diff sits on the editor background.
+                let behind = p.bg.blend(row);
+                let cell = CellSyntax::of(&p, kind);
+                assert_eq!(cell.row, SyntaxColors::on(behind));
+                assert_eq!(cell.marked, SyntaxColors::on(behind.blend(strong)));
+                for k in TokenKind::ALL {
+                    for table in [cell.row, cell.marked] {
+                        let ratio = unicorns_ui::color::contrast(table.get(k), table.bg());
+                        assert!(ratio >= 4.5, "{k:?} on {:?}: {ratio:.2}", table.bg());
+                    }
+                }
+            }
+        }
     }
 
     #[test]

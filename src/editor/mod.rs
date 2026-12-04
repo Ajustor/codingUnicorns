@@ -99,6 +99,7 @@ fn append_with_inlays(
     font_id: &egui::FontId,
     char_width: f32,
     palette: &crate::ui::theme::Palette,
+    syntax: &highlight::SyntaxColors,
 ) {
     let margin = INLAY_MARGIN * char_width;
     let mut pending = inlays.iter().peekable();
@@ -122,7 +123,7 @@ fn append_with_inlays(
     for tok in tokens {
         let format = egui::TextFormat {
             font_id: font_id.clone(),
-            color: tok.kind.color_on(palette.bg),
+            color: syntax.get(tok.kind),
             ..Default::default()
         };
         let mut piece = String::new();
@@ -191,6 +192,9 @@ use buffer::Buffer;
 use cursor::Cursor;
 use diff::{DIFF_ADDED, DIFF_MODIFIED, DIFF_UNCHANGED};
 use folding::compute_fold_regions;
+
+/// Background of the code blocks of the hover card.
+const HOVER_CODE_FILL: egui::Color32 = egui::Color32::from_rgb(20, 20, 20);
 
 /// Width of the fold-marker column at the right edge of the gutter: the
 /// markers are drawn centered in it and a click anywhere in it toggles a fold.
@@ -1390,6 +1394,8 @@ impl Editor {
         }
 
         let bg_color = palette.bg;
+        // Token colors readable on the editor background, once per frame.
+        let syntax = highlight::SyntaxColors::on(bg_color);
         let fg_color = palette.text;
         let line_num_color = palette.text_muted;
         let line_num_color_active = palette.text;
@@ -3230,7 +3236,7 @@ impl Editor {
                                 0.0,
                                 egui::TextFormat {
                                     font_id: font_id.clone(),
-                                    color: tok.kind.color_on(palette.bg),
+                                    color: syntax.get(tok.kind),
                                     ..Default::default()
                                 },
                             );
@@ -3449,6 +3455,7 @@ impl Editor {
                             find_highlight,
                             find_highlight_active,
                             palette,
+                            syntax,
                             sel_range,
                             active_block,
                             inline_blame: self.inline_blame_text(line_idx, config),
@@ -3645,7 +3652,7 @@ impl Editor {
                     let mut col = 0;
                     if !inlays.is_empty() {
                         append_with_inlays(
-                            &mut job, &tokens, &inlays, &font_id, char_width, &palette,
+                            &mut job, &tokens, &inlays, &font_id, char_width, &palette, &syntax,
                         );
                     }
                     for tok in tokens.iter().filter(|_| inlays.is_empty()) {
@@ -3671,7 +3678,7 @@ impl Editor {
                             0.0,
                             egui::TextFormat {
                                 font_id: font_id.clone(),
-                                color: tok.kind.color_on(palette.bg),
+                                color: syntax.get(tok.kind),
                                 ..Default::default()
                             },
                         );
@@ -4022,6 +4029,9 @@ impl Editor {
                             is_separator: bool,
                             jobs: Vec<egui::text::LayoutJob>,
                         }
+                        // The code is drawn in its box on the card, not on the
+                        // editor background.
+                        let code_syntax = highlight::SyntaxColors::on(HOVER_CODE_FILL);
                         let rendered: Vec<RenderedSection> = sections
                             .iter()
                             .map(|sec| match sec {
@@ -4044,7 +4054,7 @@ impl Editor {
                                                         0.0,
                                                         egui::TextFormat {
                                                             font_id: egui::FontId::monospace(13.0),
-                                                            color: tok.kind.color_on(palette.bg),
+                                                            color: code_syntax.get(tok.kind),
                                                             ..Default::default()
                                                         },
                                                     );
@@ -4056,9 +4066,8 @@ impl Editor {
                                                     0.0,
                                                     egui::TextFormat {
                                                         font_id: egui::FontId::monospace(13.0),
-                                                        color: egui::Color32::from_rgb(
-                                                            212, 212, 212,
-                                                        ),
+                                                        color: code_syntax
+                                                            .get(highlight::TokenKind::Normal),
                                                         ..Default::default()
                                                     },
                                                 );
@@ -4166,9 +4175,7 @@ impl Editor {
                                                         ui.add_space(6.0);
                                                     } else if sec.is_code {
                                                         egui::Frame::new()
-                                                            .fill(egui::Color32::from_rgb(
-                                                                20, 20, 20,
-                                                            ))
+                                                            .fill(HOVER_CODE_FILL)
                                                             .corner_radius(
                                                                 egui::CornerRadius::same(3),
                                                             )
@@ -4464,8 +4471,9 @@ mod tests {
         let inlays = vec![inlay(4, 4, "Bonjour"), inlay(6, 6, "fin")];
         let mut job = egui::text::LayoutJob::default();
         let palette = crate::ui::theme::Palette::from_theme(&crate::config::Theme::default());
+        let syntax = highlight::SyntaxColors::on(palette.bg);
         let font = egui::FontId::monospace(14.0);
-        append_with_inlays(&mut job, &tokens, &inlays, &font, 8.0, &palette);
+        append_with_inlays(&mut job, &tokens, &inlays, &font, 8.0, &palette, &syntax);
         assert_eq!(job.text, "{t.a Bonjour }x fin ");
         let section = |text: &str| {
             job.sections
@@ -4485,7 +4493,7 @@ mod tests {
         // Hiding what they stand for, across tokens.
         let mut job = egui::text::LayoutJob::default();
         let inlays = vec![inlay(4, 1, "Bonjour"), inlay(6, 5, "fin")];
-        append_with_inlays(&mut job, &tokens, &inlays, &font, 8.0, &palette);
+        append_with_inlays(&mut job, &tokens, &inlays, &font, 8.0, &palette, &syntax);
         assert_eq!(job.text, "{ Bonjour } fin ");
     }
 
@@ -4825,6 +4833,8 @@ mod tests {
         breakpoints: std::collections::HashSet<usize>,
         lsp_hover: Option<String>,
         time: f64,
+        /// Drawn with this palette instead of the config theme's.
+        palette: Option<crate::ui::theme::Palette>,
     }
 
     impl Harness {
@@ -4836,6 +4846,7 @@ mod tests {
                 breakpoints: Default::default(),
                 lsp_hover: None,
                 time: 0.0,
+                palette: None,
             }
         }
 
@@ -4852,7 +4863,9 @@ mod tests {
                 focused: true,
                 ..Default::default()
             };
-            let palette = crate::ui::theme::Palette::from_theme(&self.config.theme);
+            let palette = self
+                .palette
+                .unwrap_or_else(|| crate::ui::theme::Palette::from_theme(&self.config.theme));
             let lsp = self.lsp_hover.take();
             let (config, plugins, bps) = (&self.config, &self.plugins, &self.breakpoints);
             self.ctx.run(raw, |ctx| {
@@ -4990,6 +5003,12 @@ mod tests {
         fn hover_at(&mut self, ed: &mut Editor, row: usize, col: usize, m: Modifiers) {
             let p = Self::pos(ed, row, col);
             self.hover(ed, p, m);
+        }
+
+        /// The pointer over `row`, `col`: what that frame painted.
+        fn hover_at_out(&mut self, ed: &mut Editor, row: usize, col: usize) -> egui::FullOutput {
+            let p = Self::pos(ed, row, col);
+            self.frame(ed, vec![Event::PointerMoved(p)], NONE)
         }
     }
 
@@ -7478,5 +7497,152 @@ end",
         h.frame(&mut ed, vec![], Modifiers::NONE);
         h.frame(&mut ed, vec![Event::Text("x".into())], Modifiers::NONE);
         assert!(ed.buffer.line(0).ends_with("}x"));
+    }
+
+    // ── Syntax colors on the light palette ─────────────────────────────────
+
+    /// Tokenizes `.fk` lines word by word, cycling through every token kind.
+    struct EveryKind;
+
+    impl crate::plugin::Plugin for EveryKind {
+        fn name(&self) -> &str {
+            "every-kind"
+        }
+        fn tokenize_line(&self, lang: &str, line: &str) -> Option<Vec<highlight::Token>> {
+            (lang == "fk").then(|| {
+                line.split_inclusive(' ')
+                    .zip(highlight::TokenKind::ALL.iter().cycle())
+                    .map(|(text, &kind)| highlight::Token {
+                        text: text.to_string(),
+                        kind,
+                    })
+                    .collect()
+            })
+        }
+    }
+
+    /// The colors of the painted texts that `keep` accepts.
+    fn text_colors(out: &egui::FullOutput, keep: impl Fn(&str) -> bool) -> Vec<egui::Color32> {
+        fn walk(shape: &egui::Shape, keep: &dyn Fn(&str) -> bool, out: &mut Vec<egui::Color32>) {
+            match shape {
+                egui::Shape::Text(t) if keep(t.galley.text()) => {
+                    out.extend(t.galley.job.sections.iter().map(|s| s.format.color))
+                }
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, keep, out)),
+                _ => {}
+            }
+        }
+        let mut colors = Vec::new();
+        for c in &out.shapes {
+            walk(&c.shape, &keep, &mut colors);
+        }
+        colors
+    }
+
+    /// The colors of the text painted for (parts of) `line`.
+    fn line_colors(out: &egui::FullOutput, line: &str) -> Vec<egui::Color32> {
+        text_colors(out, |t| !t.is_empty() && line.contains(t))
+    }
+
+    /// Paints `line` with the light Unicorns palette (wrapped or not) and
+    /// checks every token of it reads (4.5:1) on the editor background.
+    fn assert_line_reads_on_light(line: &str, wrap: bool) {
+        let palette =
+            crate::ui::theme::Palette::from_ui(unicorns_ui::Palette::family(egui::Theme::Light));
+        let mut h = Harness::new();
+        h.palette = Some(palette);
+        h.config.editor.word_wrap = wrap;
+        h.plugins.register(Box::new(EveryKind));
+        let mut ed = Editor::new();
+        ed.set_content(line.to_string(), Some(PathBuf::from("x.fk")));
+        h.idle(&mut ed);
+        let out = h.idle(&mut ed);
+        assert_eq!(ed.wrap.active(), wrap);
+        let colors = line_colors(&out, line);
+        assert!(
+            colors.len() >= highlight::TokenKind::ALL.len(),
+            "every kind is painted: {colors:?}"
+        );
+        for c in colors {
+            let ratio = unicorns_ui::color::contrast(c, palette.bg);
+            assert!(ratio >= 4.5, "{c:?} on {:?}: {ratio:.2}", palette.bg);
+        }
+    }
+
+    #[test]
+    fn a_line_reads_on_the_light_palette() {
+        assert_line_reads_on_light(&"word ".repeat(highlight::TokenKind::ALL.len()), false);
+    }
+
+    #[test]
+    fn a_wrapped_line_reads_on_the_light_palette() {
+        assert_line_reads_on_light(&"word ".repeat(80), true);
+    }
+
+    /// For each painted text `keep` accepts: the fill of the last opaque
+    /// rectangle painted under it before it, and its colors.
+    fn texts_on_backdrops(
+        out: &egui::FullOutput,
+        keep: impl Fn(&str) -> bool,
+    ) -> Vec<(egui::Color32, Vec<egui::Color32>)> {
+        fn flatten<'a>(shape: &'a egui::Shape, out: &mut Vec<&'a egui::Shape>) {
+            match shape {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| flatten(s, out)),
+                s => out.push(s),
+            }
+        }
+        let mut shapes = Vec::new();
+        for c in &out.shapes {
+            flatten(&c.shape, &mut shapes);
+        }
+        let mut found = Vec::new();
+        for (i, shape) in shapes.iter().enumerate() {
+            let egui::Shape::Text(t) = shape else {
+                continue;
+            };
+            if !keep(t.galley.text()) {
+                continue;
+            }
+            let area = egui::Rect::from_min_size(t.pos, t.galley.size());
+            let backdrop = shapes[..i].iter().rev().find_map(|s| match s {
+                egui::Shape::Rect(r) if r.fill.a() == 255 && r.rect.contains_rect(area) => {
+                    Some(r.fill)
+                }
+                _ => None,
+            });
+            let colors = t
+                .galley
+                .job
+                .sections
+                .iter()
+                .map(|s| s.format.color)
+                .collect();
+            found.push((backdrop.expect("an opaque fill under the text"), colors));
+        }
+        found
+    }
+
+    #[test]
+    fn hover_code_reads_on_what_is_drawn_behind_it_on_the_light_palette() {
+        let palette =
+            crate::ui::theme::Palette::from_ui(unicorns_ui::Palette::family(egui::Theme::Light));
+        let (mut h, mut ed) = setup("word");
+        h.palette = Some(palette);
+        h.hover_at(&mut ed, 0, 1, NONE);
+        assert_eq!(ed.hovered_word(), Some("word"));
+        ed.hover_signature = Some("```\nfn word_sig()\n```".into());
+        // An area is sized, unseen, the first frame it shows, then fades in.
+        for _ in 0..30 {
+            h.hover_at(&mut ed, 0, 1, NONE);
+        }
+        let out = h.hover_at_out(&mut ed, 0, 1);
+        let shown = texts_on_backdrops(&out, |t| t == "fn word_sig()");
+        assert!(!shown.is_empty(), "the hover card shows the code");
+        for (bg, colors) in shown {
+            for c in colors {
+                let ratio = unicorns_ui::color::contrast(c, bg);
+                assert!(ratio >= 4.5, "{c:?} on {bg:?}: {ratio:.2}");
+            }
+        }
     }
 }

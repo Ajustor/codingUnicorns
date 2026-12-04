@@ -20,6 +20,22 @@ pub enum TokenKind {
 }
 
 impl TokenKind {
+    /// Every kind, in declaration order: `ALL[k as usize] == k`.
+    pub const ALL: [TokenKind; 12] = [
+        TokenKind::Keyword,
+        TokenKind::KeywordType,
+        TokenKind::String,
+        TokenKind::Comment,
+        TokenKind::Number,
+        TokenKind::Function,
+        TokenKind::Macro,
+        TokenKind::Normal,
+        TokenKind::Class,
+        TokenKind::TypeParam,
+        TokenKind::Operator,
+        TokenKind::Property,
+    ];
+
     pub fn color(self) -> egui::Color32 {
         match self {
             TokenKind::Keyword => egui::Color32::from_rgb(197, 134, 192),
@@ -42,6 +58,35 @@ impl TokenKind {
     /// on that background changes.
     pub fn color_on(self, bg: egui::Color32) -> egui::Color32 {
         unicorns_ui::color::readable_on(self.color(), bg, 4.5)
+    }
+}
+
+/// Every token kind's color on one background ([`TokenKind::color_on`]),
+/// computed once: rendering looks colors up instead of searching for a
+/// readable one per token.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct SyntaxColors {
+    bg: egui::Color32,
+    colors: [egui::Color32; TokenKind::ALL.len()],
+}
+
+impl SyntaxColors {
+    /// The colors of every kind drawn on `bg`.
+    pub fn on(bg: egui::Color32) -> Self {
+        Self {
+            bg,
+            colors: TokenKind::ALL.map(|kind| kind.color_on(bg)),
+        }
+    }
+
+    /// The background these colors read on.
+    pub fn bg(&self) -> egui::Color32 {
+        self.bg
+    }
+
+    /// The color of `kind` on [`Self::bg`].
+    pub fn get(&self, kind: TokenKind) -> egui::Color32 {
+        self.colors[kind as usize]
     }
 }
 
@@ -253,25 +298,19 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
+    fn all_lists_every_kind_once_in_order() {
+        // `Property` is the last variant: ALL ends there, one entry per index.
+        assert_eq!(TokenKind::ALL.len(), TokenKind::Property as usize + 1);
+        for (i, kind) in TokenKind::ALL.iter().enumerate() {
+            assert_eq!(*kind as usize, i, "{kind:?}");
+        }
+    }
+
+    #[test]
     fn token_colors_read_on_the_unicorns_editor_backgrounds() {
-        use TokenKind::*;
-        let all = [
-            Keyword,
-            KeywordType,
-            String,
-            Comment,
-            Number,
-            Function,
-            Macro,
-            Normal,
-            Class,
-            TypeParam,
-            Operator,
-            Property,
-        ];
         for theme in [egui::Theme::Dark, egui::Theme::Light] {
             let bg = unicorns_ui::Palette::family(theme).bg;
-            for kind in all {
+            for kind in TokenKind::ALL {
                 let c = kind.color_on(bg);
                 let ratio = unicorns_ui::color::contrast(c, bg);
                 assert!(ratio >= 4.5, "{kind:?} on {theme:?}: {ratio:.2}");
@@ -279,8 +318,26 @@ mod tests {
         }
         // Already readable on the dark background: unchanged there.
         let dark = unicorns_ui::Palette::family(egui::Theme::Dark).bg;
-        for kind in all {
+        for kind in TokenKind::ALL {
             assert_eq!(kind.color_on(dark), kind.color(), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn syntax_colors_hold_each_kind_color_on_their_background() {
+        let backgrounds = [
+            unicorns_ui::Palette::family(egui::Theme::Dark).bg,
+            unicorns_ui::Palette::family(egui::Theme::Light).bg,
+            unicorns_ui::Palette::family(egui::Theme::Light).control,
+            egui::Color32::WHITE,
+            egui::Color32::BLACK,
+        ];
+        for bg in backgrounds {
+            let table = SyntaxColors::on(bg);
+            assert_eq!(table.bg(), bg);
+            for kind in TokenKind::ALL {
+                assert_eq!(table.get(kind), kind.color_on(bg), "{kind:?} on {bg:?}");
+            }
         }
     }
 
