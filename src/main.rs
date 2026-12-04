@@ -129,6 +129,29 @@ fn app_icon_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     Some(ctx.load_texture("app-icon", image, egui::TextureOptions::LINEAR))
 }
 
+/// The main window: without the system's frame, the title bar being the
+/// app's (unicorns-ui), except on macOS, which keeps its buttons over it.
+fn viewport(icon: Option<egui::IconData>) -> egui::ViewportBuilder {
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("Coding Unicorns")
+        // Wayland app id / X11 WM_CLASS: matches the AppImage's coding-unicorns.desktop,
+        // so the desktop shows its icon and name for the window.
+        .with_app_id("coding-unicorns")
+        .with_inner_size([1280.0, 800.0])
+        .with_min_inner_size([600.0, 400.0]);
+    if let Some(icon_data) = icon {
+        viewport = viewport.with_icon(std::sync::Arc::new(icon_data));
+    }
+    if cfg!(target_os = "macos") {
+        viewport
+            .with_fullsize_content_view(true)
+            .with_titlebar_shown(false)
+            .with_title_shown(false)
+    } else {
+        viewport.with_decorations(false)
+    }
+}
+
 /// Keeps the IDE in the foreground of the terminal that started it.
 #[cfg(unix)]
 const WAIT_FLAG: &str = "--wait";
@@ -270,20 +293,8 @@ fn main() -> eframe::Result<()> {
     // The .app / AppImage puts `cu` on the PATH (after login_path::import).
     cli_link::install_in_background();
 
-    let icon = load_icon();
-    let mut viewport = egui::ViewportBuilder::default()
-        .with_title("Coding Unicorns")
-        // Wayland app id / X11 WM_CLASS: matches the AppImage's coding-unicorns.desktop,
-        // so the desktop shows its icon and name for the window.
-        .with_app_id("coding-unicorns")
-        .with_inner_size([1280.0, 800.0])
-        .with_min_inner_size([600.0, 400.0]);
-    if let Some(icon_data) = icon {
-        viewport = viewport.with_icon(std::sync::Arc::new(icon_data));
-    }
-
     let options = eframe::NativeOptions {
-        viewport,
+        viewport: viewport(load_icon()),
         ..Default::default()
     };
 
@@ -339,5 +350,20 @@ mod tests {
         let ctx = egui::Context::default();
         let icon = super::app_icon_texture(&ctx).expect("assets/icon.png must decode");
         assert_eq!(icon.size(), [36, 36]);
+    }
+
+    #[test]
+    fn the_window_draws_its_own_title_bar() {
+        let v = super::viewport(None);
+        if cfg!(target_os = "macos") {
+            // macOS keeps its buttons, over the app's title bar.
+            assert_eq!(v.fullsize_content_view, Some(true));
+            assert_eq!(v.titlebar_shown, Some(false));
+            assert_eq!(v.title_shown, Some(false));
+        } else {
+            assert_eq!(v.decorations, Some(false));
+        }
+        assert_eq!(v.app_id.as_deref(), Some("coding-unicorns"));
+        assert_eq!(v.min_inner_size, Some(egui::vec2(600.0, 400.0)));
     }
 }

@@ -1445,6 +1445,10 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
     if crate::ui::widgets::render_toasts(ctx, app.palette, app.spacing, &mut app.toasts) {
         ctx.request_repaint_after(std::time::Duration::from_millis(50));
     }
+
+    // Without the system's frame, the window is resized from its edges
+    // (Windows, Linux; a no-op on macOS, maximized or full screen).
+    unicorns_ui::window::resize_edges(ctx);
 }
 
 /// Draw the tab of pull request `number` and apply what it asks for.
