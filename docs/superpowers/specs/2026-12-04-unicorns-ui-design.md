@@ -26,8 +26,10 @@ moved onto it with the family's frameless, gradient title bar.
 | How far does Coding follow the family? | All the way: frameless window, gradient title bar, family palette and widgets. |
 | Where does the shared code live? | A new repository, `Ajustor/unicornsUi`, one crate `unicorns-ui`, used as a git dependency pinned to a tag. |
 | What can Coding override? | Everything. Default = family palette; a preset or custom colors replace the whole palette, the gradient derived from the accent. |
-| Title bar with Coding's menus and split editor | Layout B: the title bar holds 🦄, the File/View/Git/Help menus, `project · branch` and the window buttons; each editor pane shows its own tabs above its code. |
+| Title bar with Coding's menus and split editor | Layout B: the title bar holds the app's icon, the File/View/Git/Help menus, `project · branch` and the window buttons; each editor pane shows its own tabs above its code. |
 | Tab width in Coding | Tabs never shrink: full width with the file name, scrolled horizontally (wheel, active tab scrolled into view) when they overflow. |
+| App mark in the title bar | The app's own icon (`assets/icon.png`), never an emoji. |
+| Crate location | A sibling folder of the apps, `C:\Users\alexa\dev\perso\unicornsUi`; the GitHub repository is created by the owner and added as its remote. |
 | Crate scope | Foundations and building blocks (approach 1): palette, install, font, window, title bar, tab strip, widget kit. Not an application framework. |
 
 ## Delivery
@@ -35,7 +37,8 @@ moved onto it with the family's frameless, gradient title bar.
 Four sub-projects, in this order. This spec details the first two; the last
 two get a short spec of their own in their repository.
 
-1. **`unicornsUi` v0.1.0** — new repository, the crate extracted from
+1. **`unicornsUi` v0.1.0** — new repository in `../unicornsUi` (next to
+   `writingUnicorns`), the crate extracted from
    browsingUnicorns and sendingUnicorns, tests, CI, tag `v0.1.0`.
 2. **Coding Unicorns on `unicorns-ui`** — released as 0.30.0.
 3. **sendingUnicorns on `unicorns-ui`** — its copies of `theme`, `window_frame`,
@@ -148,13 +151,14 @@ drawn under its transparent title bar (`MACOS_BUTTONS` room left).
 #### `title_bar`
 
 ```rust
-pub struct TitleBar<'a> { palette: &'a Palette, height: f32 }
+pub struct TitleBar<'a> { palette: &'a Palette, height: f32, icon: Option<&'a TextureHandle> }
 impl TitleBar<'_> {
     pub fn show<R>(self, ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R;
 }
 ```
 
-Paints the gradient, makes the empty space drag the window (double click:
+Paints the gradient, draws the app's icon (`icon`, 18 px, at the left; left
+out when `None`), makes the empty space drag the window (double click:
 maximize/restore), draws minimize/maximize/close on Windows and Linux, leaves
 room for macOS's buttons, and gives `content` the space in between with
 `chrome_style` applied.
@@ -217,7 +221,9 @@ stay in browsing.
 - Windows and Linux: `ViewportBuilder::with_decorations(false)`,
   `unicorns_ui::window::resize_edges` each frame. macOS keeps its frame and
   draws under the transparent title bar.
-- The `menu_bar` panel (`src/ui/layout.rs`) is replaced by a `TitleBar`: 🦄,
+- The `menu_bar` panel (`src/ui/layout.rs`) is replaced by a `TitleBar`: the
+  app's icon (`assets/icon.png`, already decoded by `load_icon` in
+  `src/main.rs`, uploaded once as a texture),
   the File / View / Git / Help menus (same entries as today, in
   `chrome_style`), `project · branch` (a click on the branch opens the Git
   panel), the window buttons.
