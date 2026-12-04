@@ -193,9 +193,6 @@ use cursor::Cursor;
 use diff::{DIFF_ADDED, DIFF_MODIFIED, DIFF_UNCHANGED};
 use folding::compute_fold_regions;
 
-/// Background of the code blocks of the hover card.
-const HOVER_CODE_FILL: egui::Color32 = egui::Color32::from_rgb(20, 20, 20);
-
 /// Width of the fold-marker column at the right edge of the gutter: the
 /// markers are drawn centered in it and a click anywhere in it toggles a fold.
 const FOLD_MARKER_W: f32 = 14.0;
@@ -205,7 +202,7 @@ fn fold_marker_x(gutter_width: f32) -> f32 {
     gutter_width - FOLD_MARKER_W / 2.0
 }
 use highlight::Highlighter;
-use hover::{inline_markdown_job, parse_hover_sections, HoverSection};
+use hover::{inline_markdown_job, parse_hover_sections, HoverSection, ProseColors};
 use indent::detect_indent;
 use std::path::PathBuf;
 use utils::{find_next_occurrence, get_word_at};
@@ -267,16 +264,19 @@ fn diagnostic_badge(sev: &crate::lsp::client::DiagSeverity) -> (&'static str, eg
     }
 }
 
-/// A diagnostic in a tooltip: its severity badge, then its message.
-fn diagnostic_label(ui: &mut egui::Ui, msg: &str, sev: &crate::lsp::client::DiagSeverity) {
+/// A diagnostic in a tooltip on the palette's raised surface: its severity
+/// badge, then its message.
+fn diagnostic_label(
+    ui: &mut egui::Ui,
+    msg: &str,
+    sev: &crate::lsp::client::DiagSeverity,
+    palette: &crate::ui::theme::Palette,
+) {
     let (badge, color) = diagnostic_badge(sev);
+    let color = unicorns_ui::color::readable_on(color, palette.surface_raised, 4.5);
     ui.label(egui::RichText::new(badge).color(color).size(11.0));
     ui.add_space(2.0);
-    ui.label(
-        egui::RichText::new(msg)
-            .color(egui::Color32::from_rgb(220, 220, 220))
-            .size(13.0),
-    );
+    ui.label(egui::RichText::new(msg).color(palette.text).size(13.0));
 }
 
 /// The blame of a line, a few columns after `end` (its text's end, at the
@@ -4029,9 +4029,10 @@ impl Editor {
                             is_separator: bool,
                             jobs: Vec<egui::text::LayoutJob>,
                         }
-                        // The code is drawn in its box on the card, not on the
-                        // editor background.
-                        let code_syntax = highlight::SyntaxColors::on(HOVER_CODE_FILL);
+                        // The code is drawn in its box on the card (the
+                        // palette's field), not on the editor background.
+                        let prose = ProseColors::of(&palette);
+                        let code_syntax = highlight::SyntaxColors::on(prose.code_bg);
                         let rendered: Vec<RenderedSection> = sections
                             .iter()
                             .map(|sec| match sec {
@@ -4088,7 +4089,7 @@ impl Editor {
                                             if line.trim().is_empty() {
                                                 egui::text::LayoutJob::default()
                                             } else {
-                                                inline_markdown_job(line, 13.0)
+                                                inline_markdown_job(line, 13.0, prose)
                                             }
                                         })
                                         .collect();
@@ -4133,10 +4134,7 @@ impl Editor {
                             .show(ui.ctx(), |ui| {
                                 egui::Frame::new()
                                     .fill(palette.surface_raised)
-                                    .stroke(egui::Stroke::new(
-                                        1.0_f32,
-                                        egui::Color32::from_gray(75),
-                                    ))
+                                    .stroke(egui::Stroke::new(1.0_f32, palette.border_strong))
                                     .corner_radius(egui::CornerRadius::same(4))
                                     .inner_margin(egui::Margin::same(10))
                                     .show(ui, |ui| {
@@ -4144,7 +4142,7 @@ impl Editor {
                                         // The diagnostic under the pointer comes first:
                                         // a tooltip of its own would be under this card.
                                         if let Some(msg) = diag_in_card.as_deref() {
-                                            diagnostic_label(ui, msg, &diag_severity);
+                                            diagnostic_label(ui, msg, &diag_severity, &palette);
                                             ui.add_space(4.0);
                                             ui.separator();
                                             ui.add_space(4.0);
@@ -4169,13 +4167,13 @@ impl Editor {
                                                             ],
                                                             egui::Stroke::new(
                                                                 1.0_f32,
-                                                                egui::Color32::from_gray(60),
+                                                                palette.border,
                                                             ),
                                                         );
                                                         ui.add_space(6.0);
                                                     } else if sec.is_code {
                                                         egui::Frame::new()
-                                                            .fill(HOVER_CODE_FILL)
+                                                            .fill(prose.code_bg)
                                                             .corner_radius(
                                                                 egui::CornerRadius::same(3),
                                                             )
@@ -4266,7 +4264,12 @@ impl Editor {
                                     .inner_margin(egui::Margin::symmetric(10, 6))
                                     .show(ui, |ui| {
                                         ui.set_max_width(400.0);
-                                        diagnostic_label(ui, &diag_msg, &self.diag_hover_severity);
+                                        diagnostic_label(
+                                            ui,
+                                            &diag_msg,
+                                            &self.diag_hover_severity,
+                                            &palette,
+                                        );
                                     });
                             });
                     }
@@ -4304,7 +4307,7 @@ impl Editor {
                                         ui.label(
                                             egui::RichText::new(sig_text.as_str())
                                                 .font(egui::FontId::monospace(13.0))
-                                                .color(egui::Color32::from_rgb(200, 230, 255)),
+                                                .color(palette.text),
                                         );
                                     });
                             });
@@ -5045,12 +5048,7 @@ mod tests {
             accent: [7, 8, 9],
         };
         let mut ed = Editor::new();
-        ed.set_content(
-            "fn main() {}
-"
-            .to_string(),
-            Some(PathBuf::from("main.rs")),
-        );
+        ed.set_content("fn main() {}\n".to_string(), Some(PathBuf::from("main.rs")));
         let out = h.frame(&mut ed, vec![], Modifiers::NONE);
         let (mut fills, mut texts) = (Vec::new(), Vec::new());
         for c in &out.shapes {
@@ -7644,5 +7642,121 @@ end",
                 assert!(ratio >= 4.5, "{c:?} on {bg:?}: {ratio:.2}");
             }
         }
+    }
+
+    /// For each section of the painted texts `keep` accepts: its text, its
+    /// color and what is drawn behind it (its own background, else the last
+    /// opaque rectangle under the text).
+    fn sections_on_backdrops(
+        out: &egui::FullOutput,
+        keep: impl Fn(&str) -> bool,
+    ) -> Vec<(String, egui::Color32, egui::Color32)> {
+        fn flatten<'a>(shape: &'a egui::Shape, out: &mut Vec<&'a egui::Shape>) {
+            match shape {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| flatten(s, out)),
+                s => out.push(s),
+            }
+        }
+        let mut shapes = Vec::new();
+        for c in &out.shapes {
+            flatten(&c.shape, &mut shapes);
+        }
+        let mut found = Vec::new();
+        for (i, shape) in shapes.iter().enumerate() {
+            let egui::Shape::Text(t) = shape else {
+                continue;
+            };
+            if !keep(t.galley.text()) {
+                continue;
+            }
+            let area = egui::Rect::from_min_size(t.pos, t.galley.size());
+            let backdrop = shapes[..i]
+                .iter()
+                .rev()
+                .find_map(|s| match s {
+                    egui::Shape::Rect(r) if r.fill.a() == 255 && r.rect.contains_rect(area) => {
+                        Some(r.fill)
+                    }
+                    _ => None,
+                })
+                .expect("an opaque fill under the text");
+            for s in &t.galley.job.sections {
+                let text = t.galley.job.text[s.byte_range.clone()].to_string();
+                let behind = if s.format.background.a() == 255 {
+                    s.format.background
+                } else {
+                    backdrop
+                };
+                found.push((text, s.format.color, behind));
+            }
+        }
+        found
+    }
+
+    fn assert_sections_read(shown: &[(String, egui::Color32, egui::Color32)]) {
+        for (text, c, bg) in shown {
+            if text.trim().is_empty() {
+                continue;
+            }
+            let ratio = unicorns_ui::color::contrast(*c, *bg);
+            assert!(ratio >= 4.5, "{text:?}: {c:?} on {bg:?}: {ratio:.2}");
+        }
+    }
+
+    fn light_palette() -> crate::ui::theme::Palette {
+        crate::ui::theme::Palette::from_ui(unicorns_ui::Palette::family(egui::Theme::Light))
+    }
+
+    #[test]
+    fn the_hover_card_follows_the_light_palette() {
+        let palette = light_palette();
+        let (mut h, mut ed) = setup("word");
+        h.palette = Some(palette);
+        h.hover_at(&mut ed, 0, 1, NONE);
+        ed.hover_signature =
+            Some("```\nfn word_sig()\n```\nSome **docs** with `code` and *more*.".into());
+        for _ in 0..30 {
+            h.hover_at(&mut ed, 0, 1, NONE);
+        }
+        let out = h.hover_at_out(&mut ed, 0, 1);
+        // The code box is the palette's field, not a near-black box.
+        let code = texts_on_backdrops(&out, |t| t == "fn word_sig()");
+        assert_eq!(code.first().map(|c| c.0), Some(palette.ui.field));
+        let prose = sections_on_backdrops(&out, |t| t.starts_with("Some "));
+        let texts: Vec<_> = prose.iter().map(|p| p.0.trim()).collect();
+        for part in ["Some", "docs", "code", "more"] {
+            assert!(texts.contains(&part), "{part} painted: {texts:?}");
+        }
+        assert_sections_read(&prose);
+    }
+
+    #[test]
+    fn diagnostic_and_signature_tooltips_read_on_the_light_palette() {
+        let palette = light_palette();
+        let (mut h, mut ed) = setup("word and more");
+        h.palette = Some(palette);
+        ed.diagnostics.push(crate::lsp::client::Diagnostic {
+            message: "an error".into(),
+            line: 0,
+            col: 0,
+            end_col: 4,
+            severity: crate::lsp::client::DiagSeverity::Error,
+        });
+        for _ in 0..30 {
+            h.hover_at(&mut ed, 0, 1, NONE);
+        }
+        let out = h.hover_at_out(&mut ed, 0, 1);
+        let diag = sections_on_backdrops(&out, |t| t == "an error" || t.ends_with("Error"));
+        assert_eq!(diag.len(), 2, "the badge and the message: {diag:?}");
+        assert_sections_read(&diag);
+
+        let (mut h, mut ed) = setup("call(");
+        h.palette = Some(palette);
+        ed.signature_help_text = Some("fn call(a: i32)".into());
+        h.idle(&mut ed);
+        let out = h.idle(&mut ed);
+        let sig = sections_on_backdrops(&out, |t| t == "fn call(a: i32)");
+        assert!(!sig.is_empty(), "the signature is painted");
+        assert_sections_read(&sig);
     }
 }

@@ -190,7 +190,7 @@ impl Autocomplete {
 
                         // Kind badge (left gutter).
                         if let Some(kind) = &suggestion.kind {
-                            let (badge, color) = kind_badge(kind);
+                            let (badge, color) = kind_badge(kind, &palette);
                             if !badge.is_empty() {
                                 ui.painter().text(
                                     egui::pos2(rect.min.x + 5.0, rect.center().y),
@@ -241,20 +241,30 @@ impl Autocomplete {
     }
 }
 
-/// Map a completion kind to a compact badge + color for the popup gutter.
+/// Map a completion kind to a compact badge + color for the popup gutter,
+/// readable (3:1) on the popup's fill: the palette's muted text for the
+/// kinds without a color of their own.
 /// Accepts LSP kind names ("Function", "Class", …) and local tags ("Keyword").
-fn kind_badge(kind: &str) -> (&'static str, egui::Color32) {
+fn kind_badge(kind: &str, palette: &crate::ui::theme::Palette) -> (&'static str, egui::Color32) {
+    let (badge, color) = kind_hue(kind);
+    let color = color.unwrap_or(palette.text_muted);
+    let fill = palette.surface_raised;
+    (badge, unicorns_ui::color::readable_on(color, fill, 3.0))
+}
+
+/// A kind's badge and its own color (`None`: the muted text's).
+fn kind_hue(kind: &str) -> (&'static str, Option<egui::Color32>) {
     use egui::Color32;
     match kind {
-        "Function" | "Method" => ("ƒ", Color32::from_rgb(220, 220, 170)),
-        "Constructor" | "Class" | "Interface" => ("C", Color32::from_rgb(78, 201, 176)),
-        "Field" | "Property" => ("○", Color32::from_rgb(156, 220, 254)),
-        "Variable" => ("v", Color32::from_rgb(156, 220, 254)),
-        "Module" => ("M", Color32::from_rgb(197, 134, 192)),
-        "Keyword" => ("kw", Color32::from_rgb(197, 134, 192)),
-        "Snippet" => ("◇", Color32::from_gray(180)),
-        "Text" => ("", Color32::from_gray(140)),
-        _ => ("•", Color32::from_gray(140)),
+        "Function" | "Method" => ("ƒ", Some(Color32::from_rgb(220, 220, 170))),
+        "Constructor" | "Class" | "Interface" => ("C", Some(Color32::from_rgb(78, 201, 176))),
+        "Field" | "Property" => ("○", Some(Color32::from_rgb(156, 220, 254))),
+        "Variable" => ("v", Some(Color32::from_rgb(156, 220, 254))),
+        "Module" => ("M", Some(Color32::from_rgb(197, 134, 192))),
+        "Keyword" => ("kw", Some(Color32::from_rgb(197, 134, 192))),
+        "Snippet" => ("◇", None),
+        "Text" => ("", None),
+        _ => ("•", None),
     }
 }
 
@@ -429,22 +439,26 @@ mod tests {
     #[test]
     fn kind_badges() {
         use egui::Color32;
-        assert_eq!(kind_badge("Function").0, "ƒ");
-        assert_eq!(kind_badge("Method").0, "ƒ");
-        assert_eq!(kind_badge("Class").0, "C");
-        assert_eq!(kind_badge("Constructor").0, "C");
-        assert_eq!(kind_badge("Interface").0, "C");
-        assert_eq!(kind_badge("Field").0, "○");
-        assert_eq!(kind_badge("Property").0, "○");
-        assert_eq!(kind_badge("Variable").0, "v");
-        assert_eq!(kind_badge("Module").0, "M");
+        let p = palette();
+        let badge = |kind| kind_badge(kind, &p).0;
+        assert_eq!(badge("Function"), "ƒ");
+        assert_eq!(badge("Method"), "ƒ");
+        assert_eq!(badge("Class"), "C");
+        assert_eq!(badge("Constructor"), "C");
+        assert_eq!(badge("Interface"), "C");
+        assert_eq!(badge("Field"), "○");
+        assert_eq!(badge("Property"), "○");
+        assert_eq!(badge("Variable"), "v");
+        assert_eq!(badge("Module"), "M");
         assert_eq!(
-            kind_badge("Keyword"),
-            ("kw", Color32::from_rgb(197, 134, 192))
+            kind_hue("Keyword"),
+            ("kw", Some(Color32::from_rgb(197, 134, 192)))
         );
-        assert_eq!(kind_badge("Snippet").0, "◇");
-        assert_eq!(kind_badge("Text").0, "");
-        assert_eq!(kind_badge("Unknown"), ("•", Color32::from_gray(140)));
+        assert_eq!(badge("Snippet"), "◇");
+        assert_eq!(badge("Text"), "");
+        // The kinds without a color of their own: the muted text.
+        assert_eq!(kind_badge("Unknown", &p), ("•", p.text_muted));
+        assert_eq!(kind_hue("Snippet").1, None);
     }
 
     // ── Rendering (headless egui) ───────────────────────────────────────────
@@ -490,6 +504,66 @@ mod tests {
                 .collect(),
         );
         ac
+    }
+
+    #[test]
+    fn kind_badges_read_on_the_light_palette() {
+        let light =
+            crate::ui::theme::Palette::from_ui(unicorns_ui::Palette::family(egui::Theme::Light));
+        let kinds = [
+            "Function", "Class", "Field", "Variable", "Module", "Keyword", "Snippet", "Unknown",
+        ];
+        let mut ac = Autocomplete::new();
+        ac.set_lsp_suggestions(
+            kinds
+                .iter()
+                .map(|k| Suggestion {
+                    label: format!("x{k}"),
+                    kind: Some(k.to_string()),
+                    ..Default::default()
+                })
+                .collect(),
+        );
+        let ctx = egui::Context::default();
+        let input = || egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            ..Default::default()
+        };
+        let mut out = None;
+        for _ in 0..2 {
+            out = Some(ctx.run(input(), |ctx| {
+                ac.show(ctx, light, crate::ui::theme::Spacing::default());
+            }));
+        }
+        fn walk(shape: &egui::Shape, out: &mut Vec<(String, egui::Color32)>) {
+            match shape {
+                egui::Shape::Text(t) => out.push((
+                    t.galley.text().to_string(),
+                    t.galley.job.sections[0].format.color,
+                )),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let mut painted = Vec::new();
+        for c in &out.unwrap().shapes {
+            walk(&c.shape, &mut painted);
+        }
+        let glyphs = [
+            "\u{192}", "C", "\u{25cb}", "v", "M", "kw", "\u{25c7}", "\u{2022}",
+        ];
+        let badges: Vec<_> = painted
+            .iter()
+            .filter(|(t, _)| glyphs.contains(&t.as_str()))
+            .collect();
+        assert_eq!(badges.len(), kinds.len(), "{painted:?}");
+        for (text, c) in badges {
+            let ratio = unicorns_ui::color::contrast(*c, light.surface_raised);
+            assert!(ratio >= 3.0, "{text}: {c:?}: {ratio:.2}");
+        }
     }
 
     #[test]

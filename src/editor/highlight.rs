@@ -20,7 +20,7 @@ pub enum TokenKind {
 }
 
 impl TokenKind {
-    /// Every kind, in declaration order: `ALL[k as usize] == k`.
+    /// Every kind, in declaration order: `ALL[k.index()] == k`.
     pub const ALL: [TokenKind; 12] = [
         TokenKind::Keyword,
         TokenKind::KeywordType,
@@ -35,6 +35,25 @@ impl TokenKind {
         TokenKind::Operator,
         TokenKind::Property,
     ];
+
+    /// The kind's place in [`Self::ALL`]. The match lists every kind: a new
+    /// one does not compile until it is given its place here.
+    pub const fn index(self) -> usize {
+        match self {
+            TokenKind::Keyword => 0,
+            TokenKind::KeywordType => 1,
+            TokenKind::String => 2,
+            TokenKind::Comment => 3,
+            TokenKind::Number => 4,
+            TokenKind::Function => 5,
+            TokenKind::Macro => 6,
+            TokenKind::Normal => 7,
+            TokenKind::Class => 8,
+            TokenKind::TypeParam => 9,
+            TokenKind::Operator => 10,
+            TokenKind::Property => 11,
+        }
+    }
 
     pub fn color(self) -> egui::Color32 {
         match self {
@@ -86,9 +105,22 @@ impl SyntaxColors {
 
     /// The color of `kind` on [`Self::bg`].
     pub fn get(&self, kind: TokenKind) -> egui::Color32 {
-        self.colors[kind as usize]
+        self.colors[kind.index()]
     }
 }
+
+// Every entry of `ALL` sits at its kind's index: an `ALL` out of order, or
+// one holding a kind twice (and so missing another), does not compile.
+const _: () = {
+    let mut i = 0;
+    while i < TokenKind::ALL.len() {
+        assert!(
+            TokenKind::ALL[i].index() == i,
+            "TokenKind::ALL out of order"
+        );
+        i += 1;
+    }
+};
 
 #[derive(Clone, Debug)]
 pub struct Token {
@@ -296,6 +328,17 @@ mod tests {
     use crate::plugin::Plugin;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+
+    #[test]
+    fn all_holds_each_kind_at_its_index() {
+        for kind in TokenKind::ALL {
+            assert_eq!(TokenKind::ALL[kind.index()], kind);
+        }
+        let colors = SyntaxColors::on(egui::Color32::BLACK);
+        for kind in TokenKind::ALL {
+            assert_eq!(colors.get(kind), kind.color_on(egui::Color32::BLACK));
+        }
+    }
 
     #[test]
     fn all_lists_every_kind_once_in_order() {
