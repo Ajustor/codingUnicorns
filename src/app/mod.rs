@@ -80,6 +80,8 @@ pub struct CodingUnicorns {
     pub status_bar: StatusBar,
     pub palette: crate::ui::theme::Palette,
     pub spacing: crate::ui::theme::Spacing,
+    /// The app's icon in the title bar.
+    pub app_icon: Option<egui::TextureHandle>,
     pub command_palette: CommandPalette,
     pub shortcuts_help: ShortcutsHelp,
     pub tour: crate::ui::tour::Tour,
@@ -323,6 +325,7 @@ impl CodingUnicorns {
             status_bar: StatusBar::new(),
             palette,
             spacing: crate::ui::theme::Spacing::default(),
+            app_icon: crate::app_icon_texture(&cc.egui_ctx),
             command_palette,
             shortcuts_help: ShortcutsHelp::new(),
             tour: crate::ui::tour::Tour::new(),

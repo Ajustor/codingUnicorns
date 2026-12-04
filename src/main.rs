@@ -115,6 +115,20 @@ fn load_icon() -> Option<egui::IconData> {
     })
 }
 
+/// The app's icon for the title bar, uploaded once, at twice its 18 points
+/// (sharp on HiDPI screens; a 256 px image scaled on the GPU aliases).
+fn app_icon_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    const SIDE: u32 = 36;
+    let bytes = include_bytes!("../assets/icon.png");
+    let rgba = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
+        .ok()?
+        .resize_exact(SIDE, SIDE, image::imageops::FilterType::Lanczos3)
+        .into_rgba8();
+    let image =
+        egui::ColorImage::from_rgba_unmultiplied([SIDE as usize, SIDE as usize], rgba.as_raw());
+    Some(ctx.load_texture("app-icon", image, egui::TextureOptions::LINEAR))
+}
+
 /// Keeps the IDE in the foreground of the terminal that started it.
 #[cfg(unix)]
 const WAIT_FLAG: &str = "--wait";
@@ -318,5 +332,12 @@ mod tests {
             "the MSI's ICO export needs a 256 px source"
         );
         assert_eq!(icon.rgba.len(), (icon.width * icon.height * 4) as usize);
+    }
+
+    #[test]
+    fn the_title_bar_icon_is_a_small_square_texture() {
+        let ctx = egui::Context::default();
+        let icon = super::app_icon_texture(&ctx).expect("assets/icon.png must decode");
+        assert_eq!(icon.size(), [36, 36]);
     }
 }
