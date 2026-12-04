@@ -41,27 +41,24 @@ fn activity_button(
     icon: &str,
     tooltip: &str,
     is_active: bool,
-    hover_bg: Color32,
-    accent: Color32,
+    p: &unicorns_ui::Palette,
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::click());
     let response = response.on_hover_text(tooltip);
     let painter = ui.painter();
     if response.hovered() {
-        painter.rect_filled(rect, 0.0, hover_bg);
+        painter.rect_filled(rect, 0.0, p.hover);
     }
     if is_active {
         painter.line_segment(
             [rect.left_top(), rect.left_bottom()],
-            Stroke::new(2.0_f32, accent),
+            Stroke::new(2.0_f32, p.accent),
         );
     }
-    let icon_color = if is_active {
-        Color32::WHITE
-    } else if response.hovered() {
-        Color32::from_gray(220)
+    let icon_color = if is_active || response.hovered() {
+        p.text
     } else {
-        Color32::from_gray(160)
+        p.text_weak
     };
     painter.text(
         rect.center(),
@@ -402,11 +399,7 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
             .default_height(app.terminal_height)
             .frame(
                 egui::Frame::new()
-                    .fill(egui::Color32::from_rgb(
-                        app.config.theme.background[0],
-                        app.config.theme.background[1],
-                        app.config.theme.background[2],
-                    ))
+                    .fill(app.palette.bg)
                     .inner_margin(egui::Margin::ZERO),
             )
             .show_separator_line(false)
@@ -414,11 +407,7 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                 ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
 
                 // Tab bar — one tab per terminal instance
-                let tab_bg = egui::Color32::from_rgb(
-                    app.config.theme.background[0].saturating_add(7),
-                    app.config.theme.background[1].saturating_add(7),
-                    app.config.theme.background[2].saturating_add(7),
-                );
+                let tab_bg = app.palette.ui.panel;
                 let tab_height = 35.0;
                 let (tab_rect, _) = ui.allocate_exact_size(
                     egui::vec2(ui.available_width(), tab_height),
@@ -438,7 +427,7 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                 tab_ui.label(
                     egui::RichText::new(format!("{} TERMINAL", egui_phosphor::regular::TERMINAL))
                         .size(11.0)
-                        .color(egui::Color32::from_gray(150)),
+                        .color(app.palette.text_muted),
                 );
 
                 tab_ui.add_space(6.0);
@@ -451,15 +440,11 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                     let is_active = i == app.active_terminal;
                     let shell = app.terminals[i].shell_name.clone();
                     let tab_color = if is_active {
-                        egui::Color32::WHITE
+                        app.palette.text
                     } else {
-                        egui::Color32::from_gray(140)
+                        app.palette.text_muted
                     };
-                    let active_bar = egui::Color32::from_rgb(
-                        app.config.theme.accent[0],
-                        app.config.theme.accent[1],
-                        app.config.theme.accent[2],
-                    );
+                    let active_bar = app.palette.accent;
 
                     // Draw tab background if active
                     let tab_label_response = tab_ui.add(
@@ -547,7 +532,7 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                 if let Some(term) = app.terminals.get_mut(app.active_terminal) {
                     // PTY output wakes the UI by itself (`terminal::set_output_waker`),
                     // so it's drained promptly without redrawing every frame.
-                    term.show_content(ui, &app.config);
+                    term.show_content(ui, &app.palette.ui);
                 }
             });
         app.tour.anchors.terminal = Some(panel_response.response.rect);
@@ -563,28 +548,14 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
 
     // Activity bar (always visible, far left)
     {
-        let accent = Color32::from_rgb(
-            app.config.theme.accent[0],
-            app.config.theme.accent[1],
-            app.config.theme.accent[2],
-        );
-        let bar_bg = Color32::from_rgb(
-            app.config.theme.background[0].saturating_sub(5),
-            app.config.theme.background[1].saturating_sub(5),
-            app.config.theme.background[2].saturating_sub(5),
-        );
-        let hover_bg = Color32::from_rgb(
-            app.config.theme.background[0].saturating_add(20),
-            app.config.theme.background[1].saturating_add(20),
-            app.config.theme.background[2].saturating_add(20),
-        );
+        let p = app.palette.ui;
 
         let activity = SidePanel::left("activity_bar")
             .exact_width(48.0)
             .resizable(false)
             .frame(
                 egui::Frame::new()
-                    .fill(bar_bg)
+                    .fill(p.side)
                     .inner_margin(egui::Margin::ZERO),
             )
             .show_separator_line(false)
@@ -658,7 +629,7 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                     } else {
                         tooltip
                     };
-                    let response = activity_button(ui, &icon, tooltip, is_active, hover_bg, accent);
+                    let response = activity_button(ui, &icon, tooltip, is_active, &p);
                     if response.clicked() {
                         if is_active {
                             app.show_sidebar = false;
@@ -675,8 +646,7 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                     egui_phosphor::regular::DATABASE,
                     "Databases (storingUnicorns)",
                     false,
-                    hover_bg,
-                    accent,
+                    &p,
                 );
                 if databases.clicked() {
                     app.open_databases();
@@ -690,12 +660,12 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                     let response = response.on_hover_text("Settings");
                     let painter = ui.painter();
                     if response.hovered() {
-                        painter.rect_filled(rect, 0.0, hover_bg);
+                        painter.rect_filled(rect, 0.0, p.hover);
                     }
                     let gear_color = if response.hovered() {
-                        Color32::from_gray(220)
+                        p.text
                     } else {
-                        Color32::from_gray(160)
+                        p.text_weak
                     };
                     painter.text(
                         rect.center(),
@@ -715,6 +685,7 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
 
     if app.show_sidebar {
         let sidebar = SidePanel::left("sidebar")
+            .frame(egui::Frame::side_top_panel(&ctx.style()).fill(app.palette.ui.side))
             .resizable(true)
             .min_width(150.0)
             .default_width(app.sidebar_width)
@@ -1133,11 +1104,7 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
     let central = CentralPanel::default()
         .frame(
             egui::Frame::new()
-                .fill(egui::Color32::from_rgb(
-                    app.config.theme.background[0],
-                    app.config.theme.background[1],
-                    app.config.theme.background[2],
-                ))
+                .fill(app.palette.bg)
                 .inner_margin(egui::Margin::ZERO),
         )
         .show(ctx, |ui| {
@@ -1203,23 +1170,12 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                 );
 
                 // Draw separator
-                ui.painter().rect_filled(
-                    sep_rect,
-                    0.0,
-                    egui::Color32::from_rgb(
-                        app.config.theme.background[0].saturating_add(30),
-                        app.config.theme.background[1].saturating_add(30),
-                        app.config.theme.background[2].saturating_add(30),
-                    ),
-                );
+                ui.painter()
+                    .rect_filled(sep_rect, 0.0, app.palette.ui.border);
 
                 // Active pane highlight border
                 let active_pane = app.active_pane;
-                let accent_color = egui::Color32::from_rgb(
-                    app.config.theme.accent[0],
-                    app.config.theme.accent[1],
-                    app.config.theme.accent[2],
-                );
+                let accent_color = app.palette.accent;
                 if active_pane == 0 {
                     ui.painter().rect_stroke(
                         left_rect,
@@ -1259,15 +1215,9 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                         egui::vec2(left_ui.available_width(), 32.0),
                         egui::Sense::hover(),
                     );
-                    left_ui.painter().rect_filled(
-                        tab_rect,
-                        0.0,
-                        egui::Color32::from_rgb(
-                            app.config.theme.background[0].saturating_add(7),
-                            app.config.theme.background[1].saturating_add(7),
-                            app.config.theme.background[2].saturating_add(7),
-                        ),
-                    );
+                    left_ui
+                        .painter()
+                        .rect_filled(tab_rect, 0.0, app.palette.ui.panel);
                     let mut tab_ui = left_ui.new_child(
                         egui::UiBuilder::new()
                             .max_rect(tab_rect)
@@ -1389,15 +1339,9 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                             egui::vec2(right_ui.available_width(), 32.0),
                             egui::Sense::hover(),
                         );
-                        right_ui.painter().rect_filled(
-                            tab_rect2,
-                            0.0,
-                            egui::Color32::from_rgb(
-                                app.config.theme.background[0].saturating_add(7),
-                                app.config.theme.background[1].saturating_add(7),
-                                app.config.theme.background[2].saturating_add(7),
-                            ),
-                        );
+                        right_ui
+                            .painter()
+                            .rect_filled(tab_rect2, 0.0, app.palette.ui.panel);
                         let mut tab_ui2 = right_ui.new_child(
                             egui::UiBuilder::new()
                                 .max_rect(tab_rect2.with_max_x(tab_rect2.right() - 34.0))
@@ -1473,15 +1417,8 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                         egui::vec2(ui.available_width(), 32.0),
                         egui::Sense::hover(),
                     );
-                    ui.painter().rect_filled(
-                        tab_rect,
-                        0.0,
-                        egui::Color32::from_rgb(
-                            app.config.theme.background[0].saturating_add(7),
-                            app.config.theme.background[1].saturating_add(7),
-                            app.config.theme.background[2].saturating_add(7),
-                        ),
-                    );
+                    ui.painter()
+                        .rect_filled(tab_rect, 0.0, app.palette.ui.panel);
                     // The tabs stop short of the split button at the right end.
                     let mut tab_ui = ui.new_child(
                         egui::UiBuilder::new()
@@ -1791,6 +1728,23 @@ fn find_free_path(parent: &std::path::Path, base: &str, _is_dir: bool) -> std::p
 #[cfg(test)]
 mod tests {
     use egui::{Event, Pos2, Rect};
+
+    /// The seed colors are the theme's input: everything else draws with
+    /// the palette (the Unicorns theme ignores them).
+    #[test]
+    fn only_the_theme_reads_the_seed_colors() {
+        let files = [
+            ("src/ui/layout.rs", include_str!("layout.rs")),
+            ("src/editor/mod.rs", include_str!("../editor/mod.rs")),
+            ("src/terminal/mod.rs", include_str!("../terminal/mod.rs")),
+        ];
+        for (file, source) in files {
+            for field in ["background", "foreground", "accent"] {
+                let seed = format!("theme.{field}");
+                assert!(!source.contains(&seed), "{file} reads {seed}");
+            }
+        }
+    }
 
     /// The sidebar of [`super::render`], drawn headlessly with the app's fonts
     /// and theme.

@@ -1389,16 +1389,8 @@ impl Editor {
             }
         }
 
-        let bg_color = egui::Color32::from_rgb(
-            config.theme.background[0],
-            config.theme.background[1],
-            config.theme.background[2],
-        );
-        let fg_color = egui::Color32::from_rgb(
-            config.theme.foreground[0],
-            config.theme.foreground[1],
-            config.theme.foreground[2],
-        );
+        let bg_color = palette.bg;
+        let fg_color = palette.text;
         let line_num_color = palette.text_muted;
         let line_num_color_active = palette.text;
         let (cur_row_for_gutter, _) = self.cursor.position();
@@ -3998,11 +3990,7 @@ impl Editor {
                         extra_cursor_rows: self.extra_cursors.iter().map(|c| c.row).collect(),
                         line_height,
                         bg_color,
-                        accent_color: egui::Color32::from_rgb(
-                            config.theme.accent[0],
-                            config.theme.accent[1],
-                            config.theme.accent[2],
-                        ),
+                        accent_color: palette.accent,
                         lines: &self.minimap_lines,
                         fold_regions: &self.fold_regions,
                     };
@@ -5008,6 +4996,51 @@ mod tests {
     /// Editor loaded with `content`, already focused by warm-up frames.
     fn setup(content: &str) -> (Harness, Editor) {
         setup_path(content, None)
+    }
+
+    /// The fills of the rectangles among `shapes`, and the colors of texts.
+    fn fills_and_text_colors(
+        shape: &egui::Shape,
+        fills: &mut Vec<egui::Color32>,
+        texts: &mut Vec<egui::Color32>,
+    ) {
+        match shape {
+            egui::Shape::Rect(r) => fills.push(r.fill),
+            egui::Shape::Text(t) => {
+                texts.extend(t.galley.job.sections.iter().map(|s| s.format.color))
+            }
+            egui::Shape::Vec(v) => v
+                .iter()
+                .for_each(|s| fills_and_text_colors(s, fills, texts)),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn the_editor_ignores_the_seed_colors_of_the_unicorns_theme() {
+        let mut h = Harness::new();
+        h.config.theme = crate::config::Theme {
+            name: crate::config::UNICORNS_THEME.into(),
+            background: [1, 2, 3],
+            foreground: [4, 5, 6],
+            accent: [7, 8, 9],
+        };
+        let mut ed = Editor::new();
+        ed.set_content(
+            "fn main() {}
+"
+            .to_string(),
+            Some(PathBuf::from("main.rs")),
+        );
+        let out = h.frame(&mut ed, vec![], Modifiers::NONE);
+        let (mut fills, mut texts) = (Vec::new(), Vec::new());
+        for c in &out.shapes {
+            fills_and_text_colors(&c.shape, &mut fills, &mut texts);
+        }
+        let bg = crate::ui::theme::Palette::from_theme(&h.config.theme).bg;
+        assert!(fills.contains(&bg), "{fills:?}");
+        assert!(!fills.contains(&egui::Color32::from_rgb(1, 2, 3)));
+        assert!(!texts.contains(&egui::Color32::from_rgb(4, 5, 6)));
     }
 
     fn setup_path(content: &str, path: Option<PathBuf>) -> (Harness, Editor) {

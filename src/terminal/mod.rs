@@ -396,19 +396,11 @@ Is it installed and on PATH?
     /// Renders the terminal output (no header/tab bar).
     /// Keyboard input is forwarded directly to the PTY when the terminal has focus.
     /// Click anywhere in the terminal to focus it; drag to select text.
-    pub fn show_content(&mut self, ui: &mut egui::Ui, config: &crate::config::Config) {
+    pub fn show_content(&mut self, ui: &mut egui::Ui, palette: &unicorns_ui::Palette) {
         self.update();
 
-        let term_bg = egui::Color32::from_rgb(
-            config.theme.background[0],
-            config.theme.background[1],
-            config.theme.background[2],
-        );
-        let default_fg = egui::Color32::from_rgb(
-            config.theme.foreground[0],
-            config.theme.foreground[1],
-            config.theme.foreground[2],
-        );
+        let term_bg = palette.bg;
+        let default_fg = palette.text;
 
         let content_width = (ui.available_width() - 16.0).max(1.0);
 
@@ -1076,7 +1068,7 @@ mod tests {
         events: Vec<egui::Event>,
         modifiers: egui::Modifiers,
     ) -> egui::FullOutput {
-        let cfg = crate::config::Config::default();
+        let palette = unicorns_ui::Palette::family(egui::Theme::Dark);
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -1087,8 +1079,32 @@ mod tests {
             ..Default::default()
         };
         ctx.run(raw, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| t.show_content(ui, &cfg));
+            egui::CentralPanel::default().show(ctx, |ui| t.show_content(ui, &palette));
         })
+    }
+
+    #[test]
+    fn the_terminal_is_painted_with_the_palettes_background() {
+        fn fills(shape: &egui::Shape, out: &mut Vec<egui::Color32>) {
+            match shape {
+                egui::Shape::Rect(r) => out.push(r.fill),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| fills(s, out)),
+                _ => {}
+            }
+        }
+        let (mut t, _tx, _out) = fake_terminal();
+        let frame = run_frame_full(
+            &egui::Context::default(),
+            &mut t,
+            vec![],
+            egui::Modifiers::NONE,
+        );
+        let mut painted = Vec::new();
+        for c in &frame.shapes {
+            fills(&c.shape, &mut painted);
+        }
+        let bg = unicorns_ui::Palette::family(egui::Theme::Dark).bg;
+        assert!(painted.contains(&bg), "{painted:?}");
     }
 
     /// Whether the frame asked the integration to read the clipboard.
