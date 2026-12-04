@@ -428,6 +428,33 @@ mod tests {
         assert_eq!(r, Some(false));
     }
 
+    /// The text and fill colors of every painted shape.
+    fn collect_colors(shape: &egui::Shape, out: &mut Vec<egui::Color32>) {
+        match shape {
+            egui::Shape::Text(t) => {
+                out.extend(t.galley.job.sections.iter().map(|s| s.format.color));
+                out.push(t.fallback_color);
+            }
+            egui::Shape::Rect(r) => out.push(r.fill),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| collect_colors(s, out)),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn confirm_dialog_delete_is_drawn_in_the_danger_red() {
+        let d = dialog();
+        let out = d.ctx.run(input(vec![]), |ctx| {
+            confirm_dialog(ctx, palette(), "Delete file?", "This cannot be undone.");
+        });
+        let mut colors = Vec::new();
+        for c in &out.shapes {
+            collect_colors(&c.shape, &mut colors);
+        }
+        let red = unicorns_ui::Palette::family(d.ctx.theme()).error;
+        assert!(colors.contains(&red), "{red:?} not painted in {colors:?}");
+    }
+
     fn press(key: Key, modifiers: Modifiers) -> Event {
         Event::Key {
             key,
