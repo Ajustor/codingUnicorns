@@ -118,9 +118,10 @@ pub struct Palettes { pub dark: Palette, pub light: Palette }
 
 `from_seed` takes over Coding's current derivation (`src/ui/theme.rs`,
 `Palette::from_theme`): luminance decides light or dark, surfaces are mixed
-toward white or black, `text_weak = mix(fg, bg, 0.40)`. The gradient is
-`[darken(accent), accent, shift_hue(accent)]` so that the family's accent
-gives back the family's gradient (checked by a test).
+toward white or black, `text_weak = mix(fg, bg, 0.40)`. The chrome stays dark
+whatever the seed: the gradient is the accent darkened in three steps, each
+darkened further until the chrome text reads on it (contrast ≥ 4.5:1), so it
+keeps the accent's hue.
 
 #### `install`
 
@@ -174,7 +175,7 @@ pub enum TabEvent { Activate(u64), Close(u64), Move { from: usize, to: usize } }
 impl TabStrip {
     pub fn show(&self, ui: &mut Ui, tabs: &[TabView], palette: &Palette,
                 context_menu: impl FnMut(&mut Ui, u64),
-                trailing: impl FnOnce(&mut Ui)) -> Vec<TabEvent>;
+                trailing: impl FnOnce(&mut Ui)) -> TabStripOutput; // events + each tab's rect
 }
 ```
 
@@ -203,8 +204,8 @@ stay in browsing.
 - WCAG contrast ≥ 4.5:1 for `text`/`bg`, `text`/`panel`, `chrome_text`/each
   gradient stop, `accent_text`/`panel`, in `family(Dark)`, `family(Light)` and
   `from_seed` of Coding's presets.
-- `from_seed` of the family's seed colors gives the family's gradient within
-  a small tolerance; light seeds give a light palette.
+- `from_seed`: a light seed gives a light palette; the gradient keeps the
+  accent's hue and the chrome text reads on every stop.
 - `TabStrip`, rendered headless (`egui::Context::run` with set input): a
   click activates, a middle click closes, a drag reorders; with `shrink:
   false` the tab widths don't change as tabs are added, and past the room the
