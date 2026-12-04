@@ -1,6 +1,7 @@
 use super::installer::{InstallJob, InstallStatus, WorkspaceStatus};
 use super::manifest::SourceKind;
 use super::registry::{ExtensionRegistry, InstalledExtension};
+use super::registry_ui::{accent_button, filled_button, readable};
 use super::remote_registry::RegistryIndex;
 
 /// Pending uninstall awaiting the user's choice in the confirmation dialog.
@@ -140,7 +141,7 @@ impl ExtensionsPanel {
             ui.label(
                 egui::RichText::new(format!("{} update(s) available", pending.len()))
                     .small()
-                    .color(egui::Color32::from_rgb(255, 200, 60)),
+                    .color(readable(ui, egui::Color32::from_rgb(255, 200, 60))),
             );
             let startable: Vec<&InstalledExtension> = pending
                 .into_iter()
@@ -148,12 +149,7 @@ impl ExtensionsPanel {
                 .collect();
             let btn = ui.add_enabled(
                 !startable.is_empty(),
-                egui::Button::new(
-                    egui::RichText::new("⬆ Update all")
-                        .small()
-                        .color(egui::Color32::WHITE),
-                )
-                .fill(egui::Color32::from_rgb(0, 120, 212)),
+                accent_button(ui, egui::RichText::new("⬆ Update all").small()),
             );
             if btn.clicked() {
                 for ext in startable {
@@ -216,7 +212,7 @@ impl ExtensionsPanel {
                 ui.label(
                     egui::RichText::new(format!("Uninstall \"{}\"?", prompt.name))
                         .strong()
-                        .color(egui::Color32::WHITE),
+                        .color(text(ui)),
                 );
                 ui.add_space(4.0);
 
@@ -224,7 +220,7 @@ impl ExtensionsPanel {
                     ui.label(
                         egui::RichText::new("This removes the module from the editor.")
                             .size(12.0)
-                            .color(egui::Color32::from_gray(170)),
+                            .color(weak(ui)),
                     );
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
@@ -232,12 +228,10 @@ impl ExtensionsPanel {
                             cancel = true;
                         }
                         if ui
-                            .add(
-                                egui::Button::new(
-                                    egui::RichText::new("Uninstall").color(egui::Color32::WHITE),
-                                )
-                                .fill(egui::Color32::from_rgb(200, 60, 60)),
-                            )
+                            .add(filled_button(
+                                egui::RichText::new("Uninstall"),
+                                egui::Color32::from_rgb(200, 60, 60),
+                            ))
                             .clicked()
                         {
                             choice = Some(false);
@@ -249,21 +243,21 @@ impl ExtensionsPanel {
                             "This module installed the following (incl. its language server):",
                         )
                         .size(12.0)
-                        .color(egui::Color32::from_gray(170)),
+                        .color(weak(ui)),
                     );
                     ui.add_space(2.0);
                     for d in &prompt.deps {
                         ui.label(
                             egui::RichText::new(format!("  • {d}"))
                                 .size(12.0)
-                                .color(egui::Color32::from_gray(205)),
+                                .color(text(ui)),
                         );
                     }
                     ui.add_space(6.0);
                     ui.label(
                         egui::RichText::new("Remove these too, or keep them?")
                             .size(12.0)
-                            .color(egui::Color32::from_gray(170)),
+                            .color(weak(ui)),
                     );
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
@@ -274,13 +268,10 @@ impl ExtensionsPanel {
                             choice = Some(false);
                         }
                         if ui
-                            .add(
-                                egui::Button::new(
-                                    egui::RichText::new("Module + dependencies")
-                                        .color(egui::Color32::WHITE),
-                                )
-                                .fill(egui::Color32::from_rgb(200, 60, 60)),
-                            )
+                            .add(filled_button(
+                                egui::RichText::new("Module + dependencies"),
+                                egui::Color32::from_rgb(200, 60, 60),
+                            ))
                             .clicked()
                         {
                             choice = Some(true);
@@ -490,17 +481,17 @@ impl ExtensionsPanel {
                         ui.label(
                             egui::RichText::new("🧩")
                                 .size(32.0)
-                                .color(egui::Color32::from_gray(100)),
+                                .color(weak(ui)),
                         );
                         ui.add_space(4.0);
                         ui.label(
                             egui::RichText::new("No extensions installed yet.")
-                                .color(egui::Color32::from_gray(140)),
+                                .color(weak(ui)),
                         );
                         ui.label(
                             egui::RichText::new("Install one from Git or create your own below.")
                                 .size(11.0)
-                                .color(egui::Color32::from_gray(100)),
+                                .color(weak(ui)),
                         );
                     });
                     ui.add_space(12.0);
@@ -534,7 +525,7 @@ impl ExtensionsPanel {
                                 ui.label(
                                     egui::RichText::new(&ext.manifest.extension.name)
                                         .strong()
-                                        .color(egui::Color32::WHITE),
+                                        .color(text(ui)),
                                 );
                                 ui.label(
                                     egui::RichText::new(format!(
@@ -542,7 +533,7 @@ impl ExtensionsPanel {
                                         ext.manifest.extension.version
                                     ))
                                     .small()
-                                    .color(egui::Color32::from_gray(140)),
+                                    .color(weak(ui)),
                                 );
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
@@ -562,7 +553,7 @@ impl ExtensionsPanel {
                                 ui.label(
                                     egui::RichText::new(&ext.manifest.extension.description)
                                         .size(11.0)
-                                        .color(egui::Color32::from_gray(160)),
+                                        .color(weak(ui)),
                                 );
                             }
 
@@ -572,14 +563,14 @@ impl ExtensionsPanel {
                                     ui.label(
                                         egui::RichText::new(&ext.manifest.extension.author)
                                             .size(11.0)
-                                            .color(egui::Color32::from_gray(120)),
+                                            .color(weak(ui)),
                                     );
                                 }
                                 if !ext.manifest.extension.repository.is_empty() {
                                     ui.hyperlink_to(
                                         egui::RichText::new("repository")
                                             .size(11.0)
-                                            .color(egui::Color32::from_rgb(100, 160, 220)),
+                                            .color(readable(ui, egui::Color32::from_rgb(100, 160, 220))),
                                         &ext.manifest.extension.repository,
                                     );
                                 }
@@ -594,17 +585,13 @@ impl ExtensionsPanel {
                                             "↑ v{new_ver} available"
                                         ))
                                         .small()
-                                        .color(egui::Color32::from_rgb(255, 200, 60)),
+                                        .color(readable(ui, egui::Color32::from_rgb(255, 200, 60))),
                                     );
                                     let is_updating = self.is_updating(&ext.manifest.extension.id);
                                     let btn = ui.add_enabled(
                                         !is_updating,
-                                        egui::Button::new(
-                                            egui::RichText::new("Update")
-                                                .small()
-                                                .color(egui::Color32::WHITE),
-                                        )
-                                        .fill(egui::Color32::from_rgb(0, 120, 212)),
+                                        accent_button(ui, egui::RichText::new("Update")
+                                                .small()),
                                     );
                                     if is_updating {
                                         ui.spinner();
@@ -619,17 +606,21 @@ impl ExtensionsPanel {
                                 });
                                 // Show update status if in progress
                                 if let Some((txt, color)) =
-                                    self.registry_browser.status_text(&ext.manifest.extension.id)
+                                    self.registry_browser.status_text(
+                                        &ext.manifest.extension.id,
+                                        &unicorns_ui::Palette::of(ui),
+                                    )
                                 {
+                                    let color = readable(ui, color);
                                     ui.label(egui::RichText::new(txt).small().color(color));
                                 } else if let Some(status) = self.update_statuses.get(&ext.manifest.extension.id) {
                                     let (txt, color) = match status {
-                                        InstallStatus::Cloning => ("Cloning…", egui::Color32::from_gray(180)),
-                                        InstallStatus::Building => ("Building…", egui::Color32::from_gray(180)),
-                                        InstallStatus::Installing => ("Installing…", egui::Color32::from_gray(180)),
-                                        InstallStatus::InstallingDep(s) => (s.as_str(), egui::Color32::from_gray(160)),
-                                        InstallStatus::Done => ("✓ Updated!", egui::Color32::from_rgb(100, 200, 100)),
-                                        InstallStatus::Failed(e) => (e.as_str(), egui::Color32::from_rgb(240, 80, 80)),
+                                        InstallStatus::Cloning => ("Cloning…", weak(ui)),
+                                        InstallStatus::Building => ("Building…", weak(ui)),
+                                        InstallStatus::Installing => ("Installing…", weak(ui)),
+                                        InstallStatus::InstallingDep(s) => (s.as_str(), weak(ui)),
+                                        InstallStatus::Done => ("✓ Updated!", readable(ui, egui::Color32::from_rgb(100, 200, 100))),
+                                        InstallStatus::Failed(e) => (e.as_str(), readable(ui, egui::Color32::from_rgb(240, 80, 80))),
                                         InstallStatus::Idle => ("", egui::Color32::TRANSPARENT),
                                     };
                                     if !txt.is_empty() {
@@ -666,10 +657,7 @@ impl ExtensionsPanel {
                         let installing = self.install_job.is_some();
                         let install_btn = ui.add_enabled(
                             !installing && !self.install_url.is_empty(),
-                            egui::Button::new(
-                                egui::RichText::new("Install").color(egui::Color32::WHITE),
-                            )
-                            .fill(egui::Color32::from_rgb(0, 120, 212)),
+                            accent_button(ui, egui::RichText::new("Install")),
                         );
                         if install_btn.clicked() {
                             let rx = InstallJob::start(
@@ -704,11 +692,11 @@ impl ExtensionsPanel {
                             ui.spinner();
                         }
                         let color = if is_error {
-                            egui::Color32::from_rgb(240, 80, 80)
+                            readable(ui, egui::Color32::from_rgb(240, 80, 80))
                         } else if matches!(self.install_status, InstallStatus::Done) {
-                            egui::Color32::from_rgb(100, 200, 100)
+                            readable(ui, egui::Color32::from_rgb(100, 200, 100))
                         } else {
-                            egui::Color32::from_gray(180)
+                            weak(ui)
                         };
                         ui.label(egui::RichText::new(status_text).color(color));
                     });
@@ -725,7 +713,7 @@ impl ExtensionsPanel {
                         "Load an extension from a local directory.\nThe folder must contain a manifest.toml.",
                     )
                     .size(11.0)
-                    .color(egui::Color32::GRAY),
+                    .color(weak(ui)),
                 );
                 ui.add_space(4.0);
 
@@ -777,13 +765,13 @@ impl ExtensionsPanel {
                     InstallStatus::Done => {
                         ui.label(
                             egui::RichText::new("✓ Installed!")
-                                .color(egui::Color32::from_rgb(100, 200, 100)),
+                                .color(readable(ui, egui::Color32::from_rgb(100, 200, 100))),
                         );
                     }
                     InstallStatus::Failed(e) => {
                         ui.label(
                             egui::RichText::new(format!("✗ {e}"))
-                                .color(egui::Color32::from_rgb(240, 80, 80)),
+                                .color(readable(ui, egui::Color32::from_rgb(240, 80, 80))),
                         );
                     }
                     _ => {}
@@ -801,7 +789,7 @@ impl ExtensionsPanel {
                          The ZIP should contain folders with manifest.toml + DLL/SO files.",
                     )
                     .size(11.0)
-                    .color(egui::Color32::GRAY),
+                    .color(weak(ui)),
                 );
                 ui.add_space(4.0);
 
@@ -828,7 +816,7 @@ impl ExtensionsPanel {
                         ui.label(
                             egui::RichText::new("Installing…")
                                 .size(11.0)
-                                .color(egui::Color32::GRAY),
+                                .color(weak(ui)),
                         );
                     });
                 }
@@ -843,11 +831,11 @@ impl ExtensionsPanel {
                         .show(ui, |ui| {
                             for line in &self.zip_log {
                                 let color = if line.starts_with('✓') {
-                                    egui::Color32::from_rgb(100, 200, 100)
+                                    readable(ui, egui::Color32::from_rgb(100, 200, 100))
                                 } else if line.starts_with('✗') || line.starts_with('⚠') {
-                                    egui::Color32::from_rgb(240, 160, 60)
+                                    readable(ui, egui::Color32::from_rgb(240, 160, 60))
                                 } else {
-                                    egui::Color32::GRAY
+                                    weak(ui)
                                 };
                                 ui.label(egui::RichText::new(line).size(11.0).color(color));
                             }
@@ -866,7 +854,7 @@ impl ExtensionsPanel {
                          Coding Unicorns will run cargo build --release and install all modules.",
                     )
                     .size(11.0)
-                    .color(egui::Color32::GRAY),
+                    .color(weak(ui)),
                 );
                 ui.add_space(4.0);
 
@@ -895,11 +883,7 @@ impl ExtensionsPanel {
                     if ui
                         .add_enabled(
                             can_build,
-                            egui::Button::new(
-                                egui::RichText::new("▶ Select & Install")
-                                    .color(egui::Color32::WHITE),
-                            )
-                            .fill(egui::Color32::from_rgb(0, 140, 80)),
+                            filled_button(egui::RichText::new("▶ Select & Install"), egui::Color32::from_rgb(0, 140, 80)),
                         )
                         .clicked()
                     {
@@ -936,7 +920,7 @@ impl ExtensionsPanel {
                          Single-extension repositories are also supported.",
                     )
                     .size(11.0)
-                    .color(egui::Color32::GRAY),
+                    .color(weak(ui)),
                 );
                 ui.add_space(4.0);
 
@@ -956,11 +940,7 @@ impl ExtensionsPanel {
                         if ui
                             .add_enabled(
                                 can_run,
-                                egui::Button::new(
-                                    egui::RichText::new("Install All")
-                                        .color(egui::Color32::WHITE),
-                                )
-                                .fill(egui::Color32::from_rgb(0, 120, 212)),
+                                accent_button(ui, egui::RichText::new("Install All")),
                             )
                             .clicked()
                         {
@@ -1043,13 +1023,13 @@ impl ExtensionsPanel {
                         Ok(path) => {
                             ui.label(
                                 egui::RichText::new(format!("✓ Created at {path}"))
-                                    .color(egui::Color32::from_rgb(100, 200, 100)),
+                                    .color(readable(ui, egui::Color32::from_rgb(100, 200, 100))),
                             );
                         }
                         Err(e) => {
                             ui.label(
                                 egui::RichText::new(format!("Error: {e}"))
-                                    .color(egui::Color32::from_rgb(240, 80, 80)),
+                                    .color(readable(ui, egui::Color32::from_rgb(240, 80, 80))),
                             );
                         }
                     }
@@ -1149,7 +1129,7 @@ impl ExtensionsPanel {
                 ui.label(
                     egui::RichText::new(&self.picker_source_path)
                         .size(11.0)
-                        .color(egui::Color32::GRAY),
+                        .color(weak(ui)),
                 );
                 ui.add_space(6.0);
 
@@ -1171,7 +1151,7 @@ impl ExtensionsPanel {
                         ui.label(
                             egui::RichText::new(format!("{selected}/{total} selected"))
                                 .size(11.0)
-                                .color(egui::Color32::GRAY),
+                                .color(weak(ui)),
                         );
                     });
                 });
@@ -1192,16 +1172,14 @@ impl ExtensionsPanel {
                                         ui.label(
                                             egui::RichText::new(format!("v{}", entry.version))
                                                 .size(11.0)
-                                                .color(egui::Color32::GRAY),
+                                                .color(weak(ui)),
                                         );
                                         if let Some(cur_ver) = &entry.installed_version {
                                             if cur_ver == &entry.version {
                                                 ui.label(
                                                     egui::RichText::new("(reinstall)")
                                                         .size(11.0)
-                                                        .color(egui::Color32::from_rgb(
-                                                            180, 180, 180,
-                                                        )),
+                                                        .color(weak(ui)),
                                                 );
                                             } else {
                                                 ui.label(
@@ -1209,14 +1187,20 @@ impl ExtensionsPanel {
                                                         "(update from v{cur_ver})"
                                                     ))
                                                     .size(11.0)
-                                                    .color(egui::Color32::from_rgb(80, 180, 230)),
+                                                    .color(readable(
+                                                        ui,
+                                                        egui::Color32::from_rgb(80, 180, 230),
+                                                    )),
                                                 );
                                             }
                                         } else {
                                             ui.label(
-                                                egui::RichText::new("(new)")
-                                                    .size(11.0)
-                                                    .color(egui::Color32::from_rgb(80, 200, 80)),
+                                                egui::RichText::new("(new)").size(11.0).color(
+                                                    readable(
+                                                        ui,
+                                                        egui::Color32::from_rgb(80, 200, 80),
+                                                    ),
+                                                ),
                                             );
                                         }
                                     });
@@ -1224,7 +1208,7 @@ impl ExtensionsPanel {
                                         ui.label(
                                             egui::RichText::new(&entry.description)
                                                 .size(11.0)
-                                                .color(egui::Color32::GRAY),
+                                                .color(weak(ui)),
                                         );
                                     }
                                 });
@@ -1249,10 +1233,10 @@ impl ExtensionsPanel {
                     if ui
                         .add_enabled(
                             any_selected,
-                            egui::Button::new(
-                                egui::RichText::new(label).color(egui::Color32::WHITE),
-                            )
-                            .fill(egui::Color32::from_rgb(0, 140, 80)),
+                            filled_button(
+                                egui::RichText::new(label),
+                                egui::Color32::from_rgb(0, 140, 80),
+                            ),
                         )
                         .clicked()
                     {
@@ -1333,6 +1317,16 @@ impl Default for ExtensionsPanel {
 
 // ── Shared helpers ────────────────────────────────────────────────────────────
 
+/// The palette's text color.
+fn text(ui: &egui::Ui) -> egui::Color32 {
+    unicorns_ui::Palette::of(ui).text
+}
+
+/// The palette's weak text color, readable on the panels.
+fn weak(ui: &egui::Ui) -> egui::Color32 {
+    readable(ui, unicorns_ui::Palette::of(ui).text_weak)
+}
+
 fn workspace_status_to_log(status: &WorkspaceStatus) -> String {
     match status {
         WorkspaceStatus::Cloning => "🔄 Cloning repository…".to_string(),
@@ -1362,9 +1356,12 @@ fn workspace_status_to_log(status: &WorkspaceStatus) -> String {
 /// `log_width` must be captured from `ui.available_width()` *before* entering
 /// the frame so the frame cannot cause the sidebar to grow.
 fn show_log_area(ui: &mut egui::Ui, lines: &[String], log_width: f32, id: &str) {
-    let log_bg = egui::Color32::from_rgb(18, 18, 18);
+    let p = unicorns_ui::Palette::of(ui);
+    let log_bg = p.field;
+    let on_bg = |c| unicorns_ui::color::readable_on(c, log_bg, 4.5);
     egui::Frame::new()
         .fill(log_bg)
+        .stroke(egui::Stroke::new(1.0_f32, p.field_border))
         .inner_margin(egui::Margin::same(6))
         .show(ui, |ui| {
             // Constrain the frame itself so it never pushes the sidebar wider.
@@ -1380,11 +1377,11 @@ fn show_log_area(ui: &mut egui::Ui, lines: &[String], log_width: f32, id: &str) 
                     ui.style_mut().spacing.item_spacing.y = 2.0;
                     for line in lines {
                         let color = if line.starts_with('✓') || line.contains("Done") {
-                            egui::Color32::from_rgb(100, 200, 100)
+                            on_bg(egui::Color32::from_rgb(100, 200, 100))
                         } else if line.starts_with('✗') || line.starts_with('⚠') {
-                            egui::Color32::from_rgb(240, 120, 80)
+                            on_bg(egui::Color32::from_rgb(240, 120, 80))
                         } else {
-                            egui::Color32::from_gray(180)
+                            on_bg(p.text_weak)
                         };
                         ui.add(
                             egui::Label::new(
@@ -1398,4 +1395,232 @@ fn show_log_area(ui: &mut egui::Ui, lines: &[String], log_width: f32, id: &str) 
                     }
                 });
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::extension::registry_ui::paint_check::*;
+
+    /// A registry with one installed module that has an update, an author
+    /// and a repository.
+    fn installed(tmp: &std::path::Path) -> ExtensionRegistry {
+        let dir = tmp.join("acme.python");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("manifest.toml"),
+            "[extension]\nid = \"acme.python\"\nname = \"Python\"\nversion = \"1.0.0\"\n\
+             description = \"Python support\"\nauthor = \"Acme\"\n\
+             repository = \"https://example.invalid/python\"\n",
+        )
+        .unwrap();
+        let mut reg = ExtensionRegistry::new_in(tmp.to_path_buf());
+        reg.load_installed();
+        reg.installed[0].update_available = Some("2.0.0".into());
+        reg
+    }
+
+    /// Opens the collapsed section `header` of the panel, clicking it.
+    fn open(
+        ctx: &egui::Context,
+        fill: egui::Color32,
+        header: &str,
+        draw: &mut dyn FnMut(&mut egui::Ui),
+    ) {
+        let out = render(ctx, fill, 1, vec![], &mut *draw);
+        let pos = text_pos(&out, header).unwrap_or_else(|| panic!("{header:?} is shown"));
+        let [press, release] = click_at(pos);
+        render(ctx, fill, 1, press, &mut *draw);
+        render(ctx, fill, 20, release, &mut *draw);
+    }
+
+    #[test]
+    fn installed_extensions_read_on_the_light_palette() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut reg = installed(tmp.path());
+        let mut panel = ExtensionsPanel::new();
+        panel
+            .update_statuses
+            .insert("acme.python".into(), InstallStatus::Failed("boom".into()));
+        let p = light();
+        for fill in [p.side, p.panel] {
+            let ctx = light_ctx();
+            let out = render(&ctx, fill, 3, vec![], |ui| panel.show(ui, &mut reg, ""));
+            let found = assert_readable(&out);
+            for text in [
+                "1 update(s) available",
+                "Python",
+                "v1.0.0",
+                "Python support",
+                "Acme",
+                "repository",
+                "↑ v2.0.0 available",
+                "boom",
+                "The module registry is disabled.\nSet a registry URL in Settings → Extensions to browse modules.",
+            ] {
+                find(&found, text);
+            }
+            for accent_button in ["⬆ Update all", "Update"] {
+                let (_, bg, colors) = find(&found, accent_button);
+                assert_eq!(*bg, p.accent, "{accent_button}");
+                assert_eq!(colors, &vec![crate::ui::theme::on(p.accent)]);
+            }
+            find(
+                &found,
+                &format!("{} Uninstall", egui_phosphor::regular::TRASH),
+            );
+        }
+    }
+
+    #[test]
+    fn no_extension_message_reads_on_the_light_palette() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut reg = ExtensionRegistry::new_in(tmp.path().to_path_buf());
+        let mut panel = ExtensionsPanel::new();
+        let ctx = light_ctx();
+        let out = render(&ctx, light().side, 3, vec![], |ui| {
+            panel.show(ui, &mut reg, "")
+        });
+        let found = assert_readable(&out);
+        find(&found, "No extensions installed yet.");
+        find(&found, "Install one from Git or create your own below.");
+    }
+
+    #[test]
+    fn install_sections_read_on_the_light_palette() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut reg = installed(tmp.path());
+        let mut panel = ExtensionsPanel::new();
+        panel.install_url = "https://github.com/user/extension".into();
+        panel.install_status = InstallStatus::Failed("nope".into());
+        panel.local_install_status = InstallStatus::Done;
+        panel.zip_log = vec!["✓ zip ok".into(), "✗ zip bad".into(), "zip step".into()];
+        panel.workspace_path = "/path/to/modules".into();
+        panel.workspace_log = vec!["⚙ Building workspace…".into()];
+        panel.git_group_url = "https://github.com/user/modules".into();
+        panel.git_group_log = vec!["✓ Done — 1/1 modules installed".into()];
+        panel.template_message = Some(Err("exists".into()));
+        let p = light();
+        let ctx = light_ctx();
+        let mut draw = |ui: &mut egui::Ui| panel.show(ui, &mut reg, "");
+        for header in [
+            "INSTALL FROM GIT",
+            "📁 Load from local folder",
+            "📦 INSTALL FROM ZIP",
+            "⚙ BUILD FROM SOURCES",
+            "📦 INSTALL GROUP FROM GIT",
+            "CREATE EXTENSION",
+        ] {
+            open(&ctx, p.side, header, &mut draw);
+        }
+        let out = render(&ctx, p.side, 3, vec![], &mut draw);
+        let found = assert_readable(&out);
+        for text in [
+            "Error: nope",
+            "✓ Installed!",
+            "✓ zip ok",
+            "✗ zip bad",
+            "zip step",
+            "⚙ Building workspace…",
+            "✓ Done — 1/1 modules installed",
+            "Error: exists",
+            "▶ Select & Install",
+        ] {
+            find(&found, text);
+        }
+        for accent_button in ["Install", "Install All"] {
+            let (_, bg, colors) = find(&found, accent_button);
+            assert_eq!(*bg, p.accent, "{accent_button}");
+            assert_eq!(colors, &vec![crate::ui::theme::on(p.accent)]);
+        }
+    }
+
+    #[test]
+    fn log_lines_read_on_the_log_background() {
+        let lines: Vec<String> = [
+            "⚙ Building workspace…",
+            "✓ Done — 1/1 modules installed",
+            "⚠ m: failed",
+            "✗ broken",
+        ]
+        .map(String::from)
+        .to_vec();
+        let p = light();
+        let ctx = light_ctx();
+        let out = render(&ctx, p.side, 2, vec![], |ui| {
+            show_log_area(ui, &lines, 300.0, "log");
+        });
+        let found = assert_readable(&out);
+        for line in &lines {
+            let (_, bg, _) = find(&found, line);
+            assert_eq!(*bg, p.field, "{line}: the log sits on the palette's field");
+        }
+    }
+
+    #[test]
+    fn dialogs_read_on_the_light_palette() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut reg = installed(tmp.path());
+        let p = light();
+        for deps in [vec![], vec!["pyright (npm)".to_string()]] {
+            let mut panel = ExtensionsPanel::new();
+            panel.uninstall_prompt = Some(UninstallPrompt {
+                id: "acme.python".into(),
+                name: "Python".into(),
+                deps: deps.clone(),
+            });
+            let ctx = light_ctx();
+            let out = render(&ctx, p.side, 30, vec![], |ui| {
+                panel.show_uninstall_dialog(ui.ctx())
+            });
+            let found = assert_readable(&out);
+            find(&found, "Uninstall \"Python\"?");
+            let danger = if deps.is_empty() {
+                find(&found, "This removes the module from the editor.");
+                "Uninstall"
+            } else {
+                find(&found, "  • pyright (npm)");
+                find(&found, "Remove these too, or keep them?");
+                "Module + dependencies"
+            };
+            find(&found, danger);
+        }
+
+        let mut panel = ExtensionsPanel::new();
+        panel.show_picker = true;
+        panel.picker_source_path = "/path/to/modules".into();
+        panel.picker_entries = [
+            ("Same", Some("1.0.0")),
+            ("Older", Some("0.9.0")),
+            ("Fresh", None),
+        ]
+        .into_iter()
+        .map(|(name, installed)| PickerEntry {
+            member: name.into(),
+            name: name.into(),
+            id: name.into(),
+            version: "1.0.0".into(),
+            description: format!("{name} module"),
+            selected: true,
+            installed_version: installed.map(String::from),
+        })
+        .collect();
+        let ctx = light_ctx();
+        let out = render(&ctx, p.side, 30, vec![], |ui| {
+            panel.show_picker_modal(ui.ctx(), &mut reg)
+        });
+        let found = assert_readable(&out);
+        for text in [
+            "/path/to/modules",
+            "3/3 selected",
+            "v1.0.0",
+            "(reinstall)",
+            "(update from v0.9.0)",
+            "(new)",
+            "Fresh module",
+            "Install (3)",
+        ] {
+            find(&found, text);
+        }
+    }
 }
