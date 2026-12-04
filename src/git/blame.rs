@@ -87,31 +87,29 @@ fn blame_buffer(repo: &git2::Repository, base: &git2::Blame, content: &str) -> V
     let Ok(blame) = base.blame_buffer(content.as_bytes()) else {
         return vec![];
     };
-    let mut summaries: std::collections::HashMap<git2::Oid, String> = Default::default();
+    // Author, time and summary of each commit, read from the commit itself: a
+    // hunk libgit2 split around an edit has the commit id but no signature
+    // (`final_signature()` then reads a null pointer and the app dies).
+    let mut commits: std::collections::HashMap<git2::Oid, (String, i64, String)> =
+        Default::default();
     let mut entries = Vec::new();
     for hunk in blame.iter() {
         let commit_id = hunk.final_commit_id();
         let committed = !commit_id.is_zero();
-        let summary = if committed {
-            summaries
+        let (author, time, summary) = if committed {
+            commits
                 .entry(commit_id)
-                .or_insert_with(|| {
-                    repo.find_commit(commit_id)
-                        .ok()
-                        .and_then(|c| c.summary().map(str::to_string))
-                        .unwrap_or_default()
+                .or_insert_with(|| match repo.find_commit(commit_id) {
+                    Ok(c) => (
+                        String::from_utf8_lossy(c.author().name_bytes()).into_owned(),
+                        c.author().when().seconds(),
+                        c.summary().unwrap_or_default().to_string(),
+                    ),
+                    Err(_) => Default::default(),
                 })
                 .clone()
         } else {
-            String::new()
-        };
-        // A line not committed has no signature (git2 panics reading it).
-        let (author, time) = if committed {
-            let sig = hunk.final_signature();
-            let author = String::from_utf8_lossy(sig.name_bytes()).into_owned();
-            (author, sig.when().seconds())
-        } else {
-            (String::new(), 0)
+            Default::default()
         };
         let entry = BlameEntry {
             commit_short: commit_id.to_string().chars().take(7).collect(),
@@ -141,6 +139,46 @@ mod tests {
     /// symlinked temp-dir mismatches).
     fn abs(r: &TestRepo, rel: &str) -> std::path::PathBuf {
         r.repo.workdir().unwrap().join(rel)
+    }
+
+    #[test]
+    fn an_edit_inside_a_committed_block_keeps_its_author_on_both_sides() {
+        // libgit2 splits the committed hunk around the new line and gives the
+        // second half no signature: reading it crashed the app.
+        let r = TestRepo::new();
+        r.write(
+            "f.txt", "a
+b
+c
+d
+",
+        );
+        let c1 = r.commit_as("first", "Alice");
+        let entries = blame_text(
+            &abs(&r, "f.txt"),
+            "a
+b
+NEW
+c
+d
+",
+        );
+        let who: Vec<(usize, &str, bool)> = entries
+            .iter()
+            .map(|e| (e.line, e.author.as_str(), e.committed))
+            .collect();
+        assert_eq!(
+            who,
+            [
+                (0, "Alice", true),
+                (1, "Alice", true),
+                (2, "", false),
+                (3, "Alice", true),
+                (4, "Alice", true),
+            ]
+        );
+        assert!(entries[3].time > 0);
+        assert_eq!(entries[4].commit_short, c1.to_string()[..7]);
     }
 
     #[test]
