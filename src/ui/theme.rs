@@ -204,8 +204,8 @@ pub fn app_fonts() -> egui::FontDefinitions {
 
 const NERD_FONT: &str = "NerdFont";
 
-/// The first Nerd Font installed on this machine, read once (fonts are rebuilt
-/// on zoom). `None` when there is none.
+/// The first Nerd Font installed on this machine, found and read from disk
+/// once, then shared. `None` when there is none.
 fn nerd_font() -> Option<std::sync::Arc<egui::FontData>> {
     use std::sync::{Arc, OnceLock};
     static FONT: OnceLock<Option<Arc<egui::FontData>>> = OnceLock::new();
@@ -538,6 +538,7 @@ mod tests {
         assert_eq!(style.spacing.item_spacing, dense.item_spacing);
         assert_eq!(style.spacing.button_padding, dense.button_padding);
         assert_eq!(style.spacing.interact_size, dense.interact_size);
+        assert_eq!(style.spacing.scroll, dense.scroll);
         use egui::TextStyle;
         let size = |ts: TextStyle| style.text_styles[&ts].size;
         assert_eq!(size(TextStyle::Small), 12.0);
@@ -546,19 +547,52 @@ mod tests {
         assert_eq!(size(TextStyle::Heading), 16.0);
     }
 
-    #[test]
-    fn apply_theme_holds_a_light_preset_to_light() {
+    /// `apply_theme` for `theme` in a frame where the system is `system`:
+    /// the palette returned and the style egui then draws with.
+    fn applied_under(
+        theme: crate::config::Theme,
+        system: egui::Theme,
+    ) -> (Palette, std::sync::Arc<egui::Style>) {
         let ctx = egui::Context::default();
         let config = crate::config::Config {
-            theme: light_theme(),
+            theme,
             ..Default::default()
         };
-        let (p, _) = apply_theme(&ctx, &config);
-        let style = ctx.style();
-        assert!(!style.visuals.dark_mode);
+        let raw = || egui::RawInput {
+            system_theme: Some(system),
+            ..Default::default()
+        };
+        let mut p = None;
+        // The first frame installs the preference, the second draws with it.
+        for _ in 0..2 {
+            let _ = ctx.run(raw(), |ctx| p = Some(apply_theme(ctx, &config).0));
+        }
+        (p.unwrap(), ctx.style())
+    }
+
+    #[test]
+    fn apply_theme_holds_a_light_preset_to_light() {
+        let (p, style) = applied_under(light_theme(), egui::Theme::Dark);
+        assert!(!style.visuals.dark_mode, "the dark system does not win");
         assert!(!p.ui.dark);
         assert_eq!(p.bg, Color32::from_rgb(246, 246, 246));
         assert_eq!(style.visuals.panel_fill, p.ui.panel);
+        // The IDE's dense spacing, scroll bars included, in this theme too.
+        let dense = egui::style::Spacing::default();
+        assert_eq!(style.spacing.item_spacing, dense.item_spacing);
+        assert_eq!(style.spacing.scroll, dense.scroll);
+    }
+
+    #[test]
+    fn apply_theme_holds_a_dark_preset_to_dark() {
+        let (p, style) = applied_under(dark_theme(), egui::Theme::Light);
+        assert!(style.visuals.dark_mode, "the light system does not win");
+        assert!(p.ui.dark);
+        assert_eq!(p.bg, Color32::from_rgb(30, 30, 30));
+        assert_eq!(style.visuals.panel_fill, p.ui.panel);
+        let dense = egui::style::Spacing::default();
+        assert_eq!(style.spacing.item_spacing, dense.item_spacing);
+        assert_eq!(style.spacing.scroll, dense.scroll);
     }
 
     #[test]

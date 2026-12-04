@@ -304,18 +304,15 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(|cc| {
             launch_log::step("window created, loading the app");
-            // Fonts once (the system's is read from disk); the theme's
-            // palettes are installed again each frame by `ui::theme::apply_theme`.
-            unicorns_ui::install_with_fonts(
-                &cc.egui_ctx,
-                &unicorns_ui::Palettes::family(),
-                egui::ThemePreference::System,
-                ui::theme::app_fonts(),
-            );
+            // Fonts once (the system's is read from disk).
+            cc.egui_ctx.set_fonts(ui::theme::app_fonts());
             // Before the app creates its first terminal.
             terminal::set_output_waker(cc.egui_ctx.clone());
 
             let app = CodingUnicorns::new(cc, initial_path);
+            // The configured theme's palettes from the first frame on (the app
+            // loads the config); installed again each frame by `apply_theme`.
+            ui::theme::apply_theme(&cc.egui_ctx, &app.config);
             // Only now: a panic while loading the config or the workspace must still
             // show the dialog.
             launch_log::window_opened();
