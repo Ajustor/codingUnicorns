@@ -48,6 +48,44 @@ pub(super) fn color_256(n: u16) -> Color32 {
     }
 }
 
+/// Colors made readable (4.5:1) on a background, memoized: the 16 base
+/// colors are computed once per background, any other color the first time
+/// it is drawn, so rendering never searches for a readable color per cell.
+#[derive(Default)]
+pub(super) struct Readable {
+    bg: Option<Color32>,
+    map: std::collections::HashMap<Color32, Color32>,
+}
+
+impl Readable {
+    /// Bounds the memo: a program cycling through truecolors cannot grow it
+    /// forever.
+    const MAX: usize = 4096;
+
+    /// `fg` as drawn on `bg`: as is when it reads there, else moved toward
+    /// black or white until it does.
+    pub(super) fn on(&mut self, fg: Color32, bg: Color32) -> Color32 {
+        if self.bg != Some(bg) || self.map.len() >= Self::MAX {
+            self.bg = Some(bg);
+            self.map.clear();
+            for n in 0..16 {
+                let c = color_256(n);
+                self.map
+                    .insert(c, unicorns_ui::color::readable_on(c, bg, 4.5));
+            }
+        }
+        *self
+            .map
+            .entry(fg)
+            .or_insert_with(|| unicorns_ui::color::readable_on(fg, bg, 4.5))
+    }
+
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.map.len()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

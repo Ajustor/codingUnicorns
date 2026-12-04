@@ -61,8 +61,10 @@ fn activity_button(
     let (rect, response) = ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::click());
     let response = response.on_hover_text(tooltip);
     let painter = ui.painter();
+    // The controls' hover: the rows' (`hover`) hardly shows on the side fill
+    // of the light theme.
     if response.hovered() {
-        painter.rect_filled(rect, 0.0, p.hover);
+        painter.rect_filled(rect, 0.0, p.control_hover);
     }
     if is_active {
         painter.line_segment(
@@ -502,25 +504,8 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                 // Bottom-aligned settings gear
                 ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-                    let (rect, response) =
-                        ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::click());
-                    let response = response.on_hover_text("Settings");
-                    let painter = ui.painter();
-                    if response.hovered() {
-                        painter.rect_filled(rect, 0.0, p.hover);
-                    }
-                    let gear_color = if response.hovered() {
-                        p.text
-                    } else {
-                        p.text_weak
-                    };
-                    painter.text(
-                        rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        egui_phosphor::regular::GEAR,
-                        egui::FontId::proportional(22.0),
-                        gear_color,
-                    );
+                    let response =
+                        activity_button(ui, egui_phosphor::regular::GEAR, "Settings", false, &p);
                     if response.clicked() {
                         app.tab_manager.open_settings();
                         app.settings_panel.open = true;
@@ -1547,6 +1532,52 @@ mod tests {
 
     /// The seed colors are the theme's input: everything else draws with
     /// the palette (the Unicorns theme ignores them).
+    /// The fills painted by a hovered activity button on the side fill of
+    /// `p`.
+    fn hovered_activity_fills(p: unicorns_ui::Palette) -> Vec<egui::Color32> {
+        let ctx = egui::Context::default();
+        let at = Pos2::new(24.0, 24.0);
+        let run = |events: Vec<Event>| {
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 400.0))),
+                events,
+                ..Default::default()
+            };
+            ctx.run(raw, |ctx| {
+                egui::SidePanel::left("activity_bar")
+                    .exact_width(48.0)
+                    .frame(egui::Frame::new().fill(p.side))
+                    .show(ctx, |ui| {
+                        super::activity_button(ui, "x", "tip", false, &p);
+                    });
+            })
+        };
+        run(vec![Event::PointerMoved(at)]);
+        let out = run(vec![Event::PointerMoved(at)]);
+        fn fills(shape: &egui::Shape, out: &mut Vec<egui::Color32>) {
+            match shape {
+                egui::Shape::Rect(r) => out.push(r.fill),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| fills(s, out)),
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        for c in &out.shapes {
+            fills(&c.shape, &mut found);
+        }
+        found
+    }
+
+    #[test]
+    fn activity_hover_shows_on_the_side_fill() {
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            let p = unicorns_ui::Palette::family(theme);
+            let fills = hovered_activity_fills(p);
+            assert!(fills.contains(&p.control_hover), "{theme:?}: {fills:?}");
+            assert_ne!(p.control_hover, p.side);
+        }
+    }
+
     #[test]
     fn only_the_theme_reads_the_seed_colors() {
         let files = [

@@ -340,10 +340,7 @@ impl FileTree {
                     ph::FOLDER
                 };
                 let mark = ctx.marks.get(&entry.path);
-                let color = dim_if(
-                    entry.ignored,
-                    mark.map_or(egui::Color32::from_rgb(212, 212, 212), GitMark::color),
-                );
+                let color = dim_if(entry.ignored, name_color(ui, mark));
                 let mut label =
                     egui::RichText::new(format!("{} {} {}", arrow, folder_icon, entry.name))
                         .color(color);
@@ -397,10 +394,8 @@ impl FileTree {
                 let icon_label = egui::RichText::new(icon).color(dim_if(entry.ignored, color));
                 ui.label(icon_label);
                 let mark = ctx.marks.get(&entry.path);
-                let mut name = egui::RichText::new(&entry.name).color(dim_if(
-                    entry.ignored,
-                    mark.map_or(egui::Color32::from_rgb(212, 212, 212), GitMark::color),
-                ));
+                let mut name = egui::RichText::new(&entry.name)
+                    .color(dim_if(entry.ignored, name_color(ui, mark)));
                 if entry.ignored {
                     name = name.italics();
                 }
@@ -470,6 +465,15 @@ pub fn copy_destination(file: &Path, dir: &Path) -> PathBuf {
 }
 
 /// Colour of an entry, faded when `.gitignore` excludes it.
+/// An entry's name: in the palette's text, or its git mark's color made
+/// readable on the panel.
+fn name_color(ui: &egui::Ui, mark: Option<GitMark>) -> egui::Color32 {
+    match mark {
+        Some(m) => unicorns_ui::kit::readable(ui, m.color()),
+        None => unicorns_ui::Palette::of(ui).text,
+    }
+}
+
 fn dim_if(ignored: bool, color: egui::Color32) -> egui::Color32 {
     if ignored {
         color.gamma_multiply(0.45)
@@ -731,6 +735,65 @@ mod tests {
         let src = dir.path().join("src");
         assert_eq!(t.marks.get(&src.join("inner")), Some(GitMark::Modified));
         assert_eq!(t.marks.by_path.len(), 2, "readme.md is outside the tree");
+    }
+
+    /// The colors of the painted texts ending with `name`.
+    fn name_colors(out: &egui::FullOutput, name: &str) -> Vec<egui::Color32> {
+        fn walk(s: &egui::Shape, name: &str, out: &mut Vec<egui::Color32>) {
+            match s {
+                egui::Shape::Text(t) if t.galley.text().ends_with(name) => {
+                    out.extend(t.galley.job.sections.iter().map(|s| s.format.color))
+                }
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, name, out)),
+                _ => {}
+            }
+        }
+        let mut colors = Vec::new();
+        for c in &out.shapes {
+            walk(&c.shape, name, &mut colors);
+        }
+        colors
+    }
+
+    #[test]
+    fn unmarked_names_read_on_the_light_palette() {
+        let dir = workspace();
+        let mut t = loaded(dir.path());
+        let ctx = egui::Context::default();
+        unicorns_ui::install_visuals(
+            &ctx,
+            &unicorns_ui::Palettes::family(),
+            egui::ThemePreference::Light,
+        );
+        let light = unicorns_ui::Palette::family(egui::Theme::Light);
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            ..Default::default()
+        };
+        let mut out = None;
+        for _ in 0..2 {
+            out = Some(ctx.run(raw.clone(), |ctx| {
+                egui::SidePanel::left("tree").show(ctx, |ui| {
+                    t.show(ui);
+                });
+            }));
+        }
+        let out = out.unwrap();
+        for name in ["readme.md", "src"] {
+            let colors = name_colors(&out, name);
+            assert!(!colors.is_empty(), "{name} is painted");
+            for c in colors {
+                let ratio = unicorns_ui::color::contrast(c, light.side);
+                assert!(
+                    ratio >= 4.5,
+                    "{name}: {c:?} on {:?}: {ratio:.2}",
+                    light.side
+                );
+            }
+        }
     }
 
     #[test]

@@ -114,11 +114,12 @@ impl DebuggerPanel {
             DebugSessionState::Paused { .. } => "Paused",
             DebugSessionState::Terminated => "Terminated",
         };
+        let p = unicorns_ui::Palette::of(ui);
         let status_color = match &state {
-            DebugSessionState::Running => Color32::from_rgb(80, 200, 80),
-            DebugSessionState::Paused { .. } => Color32::from_rgb(255, 200, 50),
-            DebugSessionState::Terminated => Color32::from_rgb(200, 80, 80),
-            _ => Color32::GRAY,
+            DebugSessionState::Running => unicorns_ui::kit::readable(ui, p.success),
+            DebugSessionState::Paused { .. } => unicorns_ui::kit::readable(ui, p.warning),
+            DebugSessionState::Terminated => unicorns_ui::kit::readable(ui, p.error),
+            _ => p.text_weak,
         };
         ui.label(RichText::new(status_text).color(status_color).size(11.0));
         ui.separator();
@@ -148,11 +149,9 @@ impl DebuggerPanel {
                         let is_selected = i == selected;
                         let response = ui.selectable_label(
                             is_selected,
-                            RichText::new(&label).size(11.0).color(if is_selected {
-                                Color32::WHITE
-                            } else {
-                                Color32::from_gray(180)
-                            }),
+                            RichText::new(&label)
+                                .size(11.0)
+                                .color(frame_color(&unicorns_ui::Palette::of(ui), is_selected)),
                         );
                         if response.clicked() {
                             if i != selected {
@@ -248,16 +247,18 @@ impl DebuggerPanel {
                             }
                             Some(WatchResult::Error(err)) => {
                                 ui.label(RichText::new(expr).size(11.0).monospace());
-                                ui.label(
-                                    RichText::new(err)
-                                        .size(11.0)
-                                        .color(Color32::from_rgb(230, 100, 100)),
-                                );
+                                ui.label(RichText::new(err).size(11.0).color(
+                                    unicorns_ui::kit::readable(
+                                        ui,
+                                        unicorns_ui::Palette::of(ui).error,
+                                    ),
+                                ));
                             }
                             Some(WatchResult::Pending) | None => {
                                 let hint = if is_paused { "…" } else { "not available" };
                                 ui.label(RichText::new(expr).size(11.0).monospace());
-                                ui.label(RichText::new(hint).size(11.0).color(Color32::GRAY));
+                                let weak = unicorns_ui::Palette::of(ui).text_weak;
+                                ui.label(RichText::new(hint).size(11.0).color(weak));
                             }
                         }
                     });
@@ -300,7 +301,7 @@ impl DebuggerPanel {
             ui.label(
                 RichText::new("OUTPUT")
                     .size(10.0)
-                    .color(Color32::from_gray(130))
+                    .color(unicorns_ui::Palette::of(ui).text_weak)
                     .strong(),
             );
             ScrollArea::vertical()
@@ -318,7 +319,7 @@ impl DebuggerPanel {
             ui.add_space(8.0);
             ui.label(
                 RichText::new("Set breakpoints by clicking in the gutter (F9),\nthen press F5 to start debugging.")
-                    .color(Color32::GRAY)
+                    .color(unicorns_ui::Palette::of(ui).text_weak)
                     .size(11.0),
             );
         }
@@ -330,11 +331,20 @@ impl DebuggerPanel {
 /// Nesting limit for structured variables (guards against cyclic object graphs).
 const MAX_VARIABLE_DEPTH: usize = 12;
 
+/// A call stack frame's text: the strong text for the selected one.
+fn frame_color(p: &unicorns_ui::Palette, selected: bool) -> Color32 {
+    if selected {
+        p.text
+    } else {
+        p.text_weak
+    }
+}
+
 fn section_label(ui: &mut egui::Ui, text: &str) {
     ui.label(
         RichText::new(text)
             .size(10.0)
-            .color(Color32::from_gray(130))
+            .color(unicorns_ui::Palette::of(ui).text_weak)
             .strong(),
     );
 }
@@ -362,7 +372,7 @@ fn show_children(
             RichText::new(text)
                 .size(11.0)
                 .italics()
-                .color(Color32::GRAY),
+                .color(unicorns_ui::Palette::of(ui).text_weak),
         );
     };
     if variables_reference <= 0 {
@@ -401,6 +411,73 @@ fn show_children(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn light() -> unicorns_ui::Palette {
+        unicorns_ui::Palette::family(egui::Theme::Light)
+    }
+
+    #[test]
+    fn the_idle_panel_reads_on_the_light_palette() {
+        let ctx = egui::Context::default();
+        unicorns_ui::install_visuals(
+            &ctx,
+            &unicorns_ui::Palettes::family(),
+            egui::ThemePreference::Light,
+        );
+        let mut panel = DebuggerPanel::new();
+        let mut dap = DapManager::new();
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(400.0, 800.0),
+            )),
+            ..Default::default()
+        };
+        let mut out = None;
+        for _ in 0..2 {
+            out = Some(ctx.run(raw.clone(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    panel.show(ui, &mut dap, None);
+                });
+            }));
+        }
+        fn walk(shape: &egui::Shape, out: &mut Vec<(String, Color32)>) {
+            match shape {
+                egui::Shape::Text(t) => {
+                    for s in &t.galley.job.sections {
+                        out.push((
+                            t.galley.job.text[s.byte_range.clone()].into(),
+                            s.format.color,
+                        ));
+                    }
+                }
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let mut painted = Vec::new();
+        for c in &out.unwrap().shapes {
+            walk(&c.shape, &mut painted);
+        }
+        let ours =
+            |t: &str| t.starts_with("Idle") || t == "WATCH" || t.starts_with("Set breakpoints");
+        let texts: Vec<_> = painted.iter().filter(|(t, _)| ours(t)).collect();
+        assert_eq!(texts.len(), 3, "{painted:?}");
+        for (text, c) in texts {
+            let ratio = unicorns_ui::color::contrast(*c, light().panel);
+            assert!(ratio >= 4.5, "{text}: {c:?}: {ratio:.2}");
+        }
+    }
+
+    #[test]
+    fn stack_frames_read_on_the_light_palette() {
+        for selected in [false, true] {
+            let c = frame_color(&light(), selected);
+            let ratio = unicorns_ui::color::contrast(c, light().panel);
+            assert!(ratio >= 4.5, "selected {selected}: {c:?}: {ratio:.2}");
+        }
+        assert_ne!(frame_color(&light(), true), frame_color(&light(), false));
+    }
 
     #[test]
     fn variable_label_includes_type_only_when_known() {

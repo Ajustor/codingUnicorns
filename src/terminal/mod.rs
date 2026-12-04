@@ -63,6 +63,8 @@ pub struct Terminal {
     focused: bool,
     /// Mouse text selection, in scrollback-then-screen line space.
     selection: Option<Selection>,
+    /// The colors of the output, made readable on the terminal's background.
+    readable: colors::Readable,
 }
 
 impl Terminal {
@@ -88,6 +90,7 @@ impl Terminal {
             snap_to_bottom: false,
             focused,
             selection: None,
+            readable: colors::Readable::default(),
         }
     }
 
@@ -489,12 +492,14 @@ Is it installed and on PATH?
                         for line in first..last {
                             if line < sb_len {
                                 let row = &self.performer.buf.scrollback[line];
-                                render_row(ui, row, &row_style, None, sel_on(line, row));
+                                let readable = &mut self.readable;
+                                render_row(ui, row, &row_style, readable, None, sel_on(line, row));
                             } else {
                                 let i = line - sb_len;
                                 let row = &self.performer.buf.rows[i];
                                 let cur = (i == cursor_row).then_some(cursor_col);
-                                render_row(ui, row, &row_style, cur, sel_on(line, row));
+                                let readable = &mut self.readable;
+                                render_row(ui, row, &row_style, readable, cur, sel_on(line, row));
                             }
                         }
                         ui.add_space((total - last) as f32 * lh);
@@ -713,6 +718,7 @@ fn render_row(
     ui: &mut egui::Ui,
     row: &[Cell],
     style: &RowStyle,
+    readable: &mut colors::Readable,
     cursor_col: Option<usize>,
     selected: Option<(usize, usize)>,
 ) {
@@ -754,7 +760,14 @@ fn render_row(
                 j += 1;
             }
             let text: String = row[i..j].iter().map(|c| c.ch).collect();
-            let color = if fg == DEFAULT_FG { default_fg } else { fg };
+            // The program's colors were picked for a dark background: on the
+            // terminal's, moved until they read. A cell with a background of
+            // its own keeps both.
+            let color = match bg {
+                _ if fg == DEFAULT_FG => default_fg,
+                None => readable.on(fg, term_bg),
+                Some(_) => fg,
+            };
             job.append(
                 &text,
                 0.0,
@@ -841,6 +854,7 @@ mod tests {
             snap_to_bottom: false,
             focused: false,
             selection: None,
+            readable: colors::Readable::default(),
         };
         (term, tx, out)
     }
@@ -1081,6 +1095,80 @@ mod tests {
         ctx.run(raw, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| t.show_content(ui, &palette));
         })
+    }
+
+    #[test]
+    fn ansi_colors_read_on_the_light_palette() {
+        let light = unicorns_ui::Palette::family(egui::Theme::Light);
+        let (mut t, tx, _out) = fake_terminal();
+        // The 16 base colors, a 256-color one and a truecolor one, each on
+        // the terminal's background, then one on a background of its own.
+        let mut text = String::new();
+        for n in 30..38 {
+            text.push_str(&format!(
+                "\x1b[{n}mc{n}\x1b[0m \x1b[{}mb{n}\x1b[0m ",
+                n + 60
+            ));
+        }
+        text.push_str("\x1b[38;5;226mxterm\x1b[0m \x1b[38;2;250;250;120mtrue\x1b[0m\r\n");
+        text.push_str("\x1b[33;44mowned\x1b[0m");
+        tx.send(text.into_bytes()).unwrap();
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1400.0, 600.0),
+            )),
+            ..Default::default()
+        };
+        let out = egui::Context::default().run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| t.show_content(ui, &light));
+        });
+        fn sections(shape: &egui::Shape, out: &mut Vec<(String, Color32, Color32)>) {
+            match shape {
+                egui::Shape::Text(t) => {
+                    for s in &t.galley.job.sections {
+                        let text = t.galley.job.text[s.byte_range.clone()].to_string();
+                        out.push((text, s.format.color, s.format.background));
+                    }
+                }
+                egui::Shape::Vec(v) => v.iter().for_each(|s| sections(s, out)),
+                _ => {}
+            }
+        }
+        let mut painted = Vec::new();
+        for c in &out.shapes {
+            sections(&c.shape, &mut painted);
+        }
+        let colored: Vec<_> = painted
+            .iter()
+            .filter(|(text, _, _)| !text.trim().is_empty())
+            .collect();
+        assert!(colored.len() >= 19, "{painted:?}");
+        for (text, fg, bg) in colored {
+            let ratio = unicorns_ui::color::contrast(*fg, *bg);
+            if text == "owned" {
+                // Colors the program chose for both are kept.
+                assert_eq!(*fg, colors::ansi_color(3, false));
+                continue;
+            }
+            assert_eq!(*bg, light.bg, "{text}");
+            assert!(ratio >= 4.5, "{text}: {fg:?} on {bg:?}: {ratio:.2}");
+        }
+    }
+
+    #[test]
+    fn readable_colors_are_computed_once_per_background() {
+        let bg = unicorns_ui::Palette::family(egui::Theme::Light).bg;
+        let mut r = colors::Readable::default();
+        let yellow = colors::ansi_color(3, false);
+        let c = r.on(yellow, bg);
+        assert!(unicorns_ui::color::contrast(c, bg) >= 4.5);
+        let cached = r.len();
+        assert_eq!(r.on(yellow, bg), c);
+        assert_eq!(r.len(), cached, "the second lookup is memoized");
+        // Readable colors are kept as they are.
+        let dark = Color32::from_rgb(20, 20, 20);
+        assert_eq!(r.on(dark, bg), dark);
     }
 
     #[test]
