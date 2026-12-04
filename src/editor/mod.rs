@@ -191,6 +191,15 @@ use buffer::Buffer;
 use cursor::Cursor;
 use diff::{DIFF_ADDED, DIFF_MODIFIED, DIFF_UNCHANGED};
 use folding::compute_fold_regions;
+
+/// Width of the fold-marker column at the right edge of the gutter: the
+/// markers are drawn centered in it and a click anywhere in it toggles a fold.
+const FOLD_MARKER_W: f32 = 14.0;
+
+/// Horizontal center of the fold markers, relative to the editor's left edge.
+fn fold_marker_x(gutter_width: f32) -> f32 {
+    gutter_width - FOLD_MARKER_W / 2.0
+}
 use highlight::Highlighter;
 use hover::{inline_markdown_job, parse_hover_sections, HoverSection};
 use indent::detect_indent;
@@ -881,8 +890,8 @@ impl Editor {
         line_height: f32,
         char_width: f32,
     ) -> Option<usize> {
-        // The last 14 px of the gutter hold the fold markers.
-        if local.x < blame_width || local.x >= gutter_width - 14.0 || local.y < 0.0 {
+        // The last FOLD_MARKER_W px of the gutter hold the fold markers.
+        if local.x < blame_width || local.x >= gutter_width - FOLD_MARKER_W || local.y < 0.0 {
             return None;
         }
         if !self.wrap.active()
@@ -894,6 +903,50 @@ impl Editor {
             self.hit_test(local, gutter_width, line_height, char_width)
                 .0,
         )
+    }
+
+    /// Fold the innermost `{}` `()` `[]` block around the cursor. The cursor,
+    /// if it was in the hidden lines, moves to the end of the block's first line.
+    fn fold_at_cursor(&mut self) {
+        if self.large_file {
+            return;
+        }
+        let (row, col) = self.cursor.position();
+        let Some(block) = folding::enclosing_block(&self.buffer, row, col) else {
+            return;
+        };
+        if self.fold_regions_version != self.content_version {
+            self.fold_regions = compute_fold_regions(&self.buffer);
+            self.fold_regions_version = self.content_version;
+        }
+        let start = block.open.0;
+        let Some(&(_, end)) = self.fold_regions.iter().find(|(s, _)| *s == start) else {
+            return;
+        };
+        self.folded_lines.insert(start);
+        if row > start && row <= end {
+            let len = self.buffer.line(start).chars().count();
+            self.cursor.clear_selection();
+            self.cursor.set_position(start, len);
+        }
+    }
+
+    /// Unfold the folded block starting on the cursor's line, else the
+    /// innermost folded block holding it.
+    fn unfold_at_cursor(&mut self) {
+        let row = self.cursor.row;
+        if self.folded_lines.remove(&row) {
+            return;
+        }
+        let inner = self
+            .fold_regions
+            .iter()
+            .filter(|(s, e)| self.folded_lines.contains(s) && *s <= row && row <= *e + 1)
+            .map(|&(s, _)| s)
+            .max();
+        if let Some(s) = inner {
+            self.folded_lines.remove(&s);
+        }
     }
 
     /// Whether derived data scanning the whole document (folds, minimap) may
@@ -2520,6 +2573,20 @@ impl Editor {
                                                 self.content_version.wrapping_add(1);
                                         }
 
+                                        // Fold / unfold the bracket block around the
+                                        // cursor (Ctrl+Shift+[ / Ctrl+Shift+]). With
+                                        // Shift, some layouts report the curly bracket.
+                                        egui::Key::OpenBracket | egui::Key::OpenCurlyBracket
+                                            if modifiers.command && modifiers.shift =>
+                                        {
+                                            self.fold_at_cursor();
+                                        }
+                                        egui::Key::CloseBracket | egui::Key::CloseCurlyBracket
+                                            if modifiers.command && modifiers.shift =>
+                                        {
+                                            self.unfold_at_cursor();
+                                        }
+
                                         // Indent selected/current lines (Ctrl+])
                                         egui::Key::CloseBracket if modifiers.command => {
                                             self.buffer.checkpoint();
@@ -3066,12 +3133,27 @@ impl Editor {
                 if bp_hover_row.is_some() {
                     response.ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
+                // A foldable row's marker is a button: show it as one.
+                if let Some(pos) = response.hover_pos() {
+                    let local = pos - rect.min;
+                    if local.x < gutter_width && local.x >= gutter_width - FOLD_MARKER_W {
+                        let row = if self.wrap.active() {
+                            self.hit_test(local, gutter_width, line_height, char_width)
+                                .0
+                        } else {
+                            ((local.y + self.scroll_offset.y) / line_height) as usize
+                        };
+                        if self.fold_regions.iter().any(|(s, _)| *s == row) {
+                            response.ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                    }
+                }
 
                 // Handle gutter click to toggle fold
                 if response.clicked() {
                     if let Some(pos) = response.interact_pointer_pos() {
                         let local = pos - rect.min;
-                        if local.x < gutter_width && local.x > gutter_width - 14.0 {
+                        if local.x < gutter_width && local.x >= gutter_width - FOLD_MARKER_W {
                             let row = if self.wrap.active() {
                                 self.hit_test(local, gutter_width, line_height, char_width)
                                     .0
@@ -3132,8 +3214,11 @@ impl Editor {
                         let x_start = rect.min.x + gutter_width;
                         // Draw fold marker in gutter
                         painter.text(
-                            egui::pos2(rect.min.x + gutter_width - 12.0, y + line_height * 0.5),
-                            egui::Align2::RIGHT_CENTER,
+                            egui::pos2(
+                                rect.min.x + fold_marker_x(gutter_width),
+                                y + line_height * 0.5,
+                            ),
+                            egui::Align2::CENTER_CENTER,
                             "›",
                             font_id.clone(),
                             egui::Color32::from_rgb(100, 160, 255),
@@ -3379,8 +3464,11 @@ impl Editor {
                         self.paint_wrapped_line(ui, &wp, line_idx, &line, y);
                         if self.fold_regions.iter().any(|(s, _)| *s == line_idx) {
                             painter.text(
-                                egui::pos2(rect.min.x + gutter_width - 12.0, y + line_height * 0.5),
-                                egui::Align2::RIGHT_CENTER,
+                                egui::pos2(
+                                    rect.min.x + fold_marker_x(gutter_width),
+                                    y + line_height * 0.5,
+                                ),
+                                egui::Align2::CENTER_CENTER,
                                 "⌄",
                                 egui::FontId::monospace(10.0),
                                 egui::Color32::from_gray(100),
@@ -3729,8 +3817,11 @@ impl Editor {
                     // Fold marker in gutter for foldable (non-folded) lines
                     if self.fold_regions.iter().any(|(s, _)| *s == line_idx) {
                         painter.text(
-                            egui::pos2(rect.min.x + gutter_width - 12.0, y + line_height * 0.5),
-                            egui::Align2::RIGHT_CENTER,
+                            egui::pos2(
+                                rect.min.x + fold_marker_x(gutter_width),
+                                y + line_height * 0.5,
+                            ),
+                            egui::Align2::CENTER_CENTER,
                             "⌄",
                             egui::FontId::monospace(10.0),
                             egui::Color32::from_gray(100),
@@ -5381,6 +5472,45 @@ mod tests {
     }
 
     #[test]
+    fn ctrl_shift_brackets_fold_and_unfold_the_block_around_the_cursor() {
+        let src = "fn a() {
+    g(
+        1,
+    );
+    x;
+}";
+        let (mut h, mut ed) = setup(src);
+        h.idle(&mut ed);
+        let ctrl_shift = Modifiers {
+            ctrl: true,
+            command: true,
+            shift: true,
+            ..Default::default()
+        };
+        // Inside g( ... ): the parentheses fold, the cursor goes to their line.
+        ed.cursor.set_position(2, 8);
+        h.press(&mut ed, Key::OpenBracket, ctrl_shift);
+        assert_eq!(ed.folded_lines, [1].into());
+        assert_eq!(ed.cursor.position(), (1, 6));
+        assert_eq!(text(&ed), src, "folding doesn't touch the text");
+        // On `x;`: the braces, whatever the bracket kind.
+        ed.cursor.set_position(4, 4);
+        h.press(&mut ed, Key::OpenBracket, ctrl_shift);
+        assert!(ed.folded_lines.contains(&0));
+        // Unfold: the block of the cursor's line first.
+        ed.cursor.set_position(0, 0);
+        h.press(&mut ed, Key::CloseBracket, ctrl_shift);
+        assert_eq!(ed.folded_lines, [1].into());
+        ed.cursor.set_position(1, 0);
+        h.press(&mut ed, Key::CloseBracket, ctrl_shift);
+        assert!(ed.folded_lines.is_empty());
+        // Some layouts report Shift+[ as `{`.
+        ed.cursor.set_position(2, 8);
+        h.press(&mut ed, Key::OpenCurlyBracket, ctrl_shift);
+        assert_eq!(ed.folded_lines, [1].into());
+    }
+
+    #[test]
     fn ctrl_slash_toggles_line_comment() {
         let (mut h, mut ed) = setup("fn a() {\n    let x = 1;\n}");
         ed.cursor.set_position(1, 4);
@@ -6411,6 +6541,26 @@ bar",
         h.click_at(&mut ed, egui::pos2(120.0, 10.0), NONE);
         h.click_at(&mut ed, egui::pos2(10.0, 10.0 + 20.0 * lh), NONE);
         assert_eq!(ed.breakpoint_toggle_request, None);
+    }
+
+    #[test]
+    fn clicking_on_the_painted_fold_marker_folds_without_a_breakpoint() {
+        let (mut h, mut ed) = setup(
+            "fn a() {
+    x;
+    y;
+}
+end",
+        );
+        h.idle(&mut ed);
+        // Line numbers on, no blame: the gutter is 50 px wide.
+        let marker = egui::pos2(fold_marker_x(50.0), 10.0);
+        h.click_at(&mut ed, marker, NONE);
+        assert!(ed.folded_lines.contains(&0));
+        assert_eq!(ed.breakpoint_toggle_request, None);
+        h.idle(&mut ed);
+        h.click_at(&mut ed, marker, NONE);
+        assert!(ed.folded_lines.is_empty());
     }
 
     #[test]
