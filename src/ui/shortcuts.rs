@@ -80,6 +80,12 @@ impl ShortcutsHelp {
                     row(ui, "Tab", "Indent (insert 4 spaces)");
                     row(ui, "Shift + Tab", "Un-indent (remove leading spaces)");
                     row(ui, "Ctrl+/", "Toggle line comment");
+                    row(
+                        ui,
+                        "Ctrl+Shift+[",
+                        "Fold the {} () [] block around the cursor",
+                    );
+                    row(ui, "Ctrl+Shift+]", "Unfold the block at the cursor");
                     row(ui, "Shift+Alt+F", "Format document (LSP)");
                     row(ui, "Ctrl+Shift+K", "Delete current line");
                     row(ui, "Ctrl+Shift+↑", "Move line up");
