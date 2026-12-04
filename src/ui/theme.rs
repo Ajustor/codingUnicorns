@@ -586,4 +586,11 @@ mod tests {
         assert!(!style.visuals.dark_mode);
         assert_eq!(style.visuals.panel_fill, p.surface);
     }
+
+    #[test]
+    fn the_shared_look_crate_is_linked() {
+        let family = unicorns_ui::Palette::family(egui::Theme::Dark);
+        assert!(family.dark);
+        assert_eq!(family.gradient.len(), 3);
+    }
 }

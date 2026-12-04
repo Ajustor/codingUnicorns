@@ -2,7 +2,7 @@
 name = "coding-unicorns"
 version = "0.30.2"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.89"
 
 [[bin]]
 name = "coding-unicorns"
@@ -33,6 +33,8 @@ dirs-next = "2"
 libloading = "0.8"
 rfd = "0.15"
 egui-phosphor = "0.9"
+# The look shared by the Unicorns apps: palette, style, title bar, tabs, widgets.
+unicorns-ui = { git = "https://github.com/Ajustor/unicorns-ui", tag = "v0.2.0" }
 vte = "0.13"
 regex = "1"
 zip = { version = "2", default-features = false, features = ["deflate"] }

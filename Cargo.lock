@@ -802,6 +802,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "toml 0.8.23",
+ "unicorns-ui",
  "ureq",
  "uuid",
  "vte",
@@ -4423,6 +4424,16 @@ name = "unicode-xid"
 version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
+
+[[package]]
+name = "unicorns-ui"
+version = "0.2.0"
+source = "git+https://github.com/Ajustor/unicorns-ui?tag=v0.2.0#cb67e4fb458a3add1e8d6fb0c1267a77b324af35"
+dependencies = [
+ "egui",
+ "egui-phosphor",
+ "log",
+]
 
 [[package]]
 name = "untrusted"
