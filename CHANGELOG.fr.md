@@ -8,6 +8,21 @@ de mise à jour de l'application : les deux fichiers évoluent ensemble.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les
 numéros de version suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [0.30.0] - 2026-12-04
+
+### Ajouté
+
+- Repli de tout bloc `{}`, `()` ou `[]` sur plusieurs lignes, même quand son
+  contenu n'est pas indenté. **Ctrl+Maj+[** replie le plus petit bloc autour
+  du curseur et **Ctrl+Maj+]** le déplie. Les crochets dans les chaînes et les
+  commentaires sont ignorés.
+
+### Corrigé
+
+- Un clic sur la flèche de repli dans la marge replie de nouveau le bloc : la
+  flèche était dessinée à côté de sa zone de clic, et le clic posait un point
+  d'arrêt à la place.
+
 ## [0.29.0] - 2026-12-04
 
 ### Ajouté

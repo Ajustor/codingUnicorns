@@ -8,6 +8,20 @@ translation, [`CHANGELOG.fr.md`](CHANGELOG.fr.md), is kept in step with it.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.30.0] - 2026-12-04
+
+### Added
+
+- Fold any `{}`, `()` or `[]` block spanning several lines, even when its
+  content is not indented. **Ctrl+Shift+[** folds the innermost block around
+  the cursor and **Ctrl+Shift+]** unfolds it. Brackets inside strings and
+  comments are ignored.
+
+### Fixed
+
+- Clicking the fold arrow in the gutter folds the block again: the arrow was
+  drawn beside its click zone, so the click toggled a breakpoint instead.
+
 ## [0.29.0] - 2026-12-04
 
 ### Added
