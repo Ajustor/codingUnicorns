@@ -955,12 +955,12 @@ mod tests {
     }
 
     /// A config saved with the default theme of 0.30 and earlier.
-    const OLD_DEFAULT_THEME: &str = "[theme]
-name = \"dark\"
+    const OLD_DEFAULT_THEME: &str = r#"[theme]
+name = "dark"
 background = [30, 30, 30]
-                                     foreground = [212, 212, 212]
+foreground = [212, 212, 212]
 accent = [0, 122, 204]
-";
+"#;
 
     #[test]
     fn the_old_default_theme_becomes_unicorns_once() {
@@ -998,6 +998,25 @@ accent = [0, 122, 204]
             let before = c.theme.clone();
             c.migrate_theme();
             assert_eq!(c.theme, before, "{name}");
+        }
+        // Dark with only the foreground or the accent changed is the user's own.
+        for (foreground, accent) in [
+            ([212, 212, 213], [0, 122, 204]),
+            ([212, 212, 212], [0, 122, 205]),
+        ] {
+            let mut c = Config {
+                theme: Theme {
+                    name: "dark".into(),
+                    background: [30, 30, 30],
+                    foreground,
+                    accent,
+                },
+                theme_migrated: false,
+                ..Config::default()
+            };
+            let before = c.theme.clone();
+            c.migrate_theme();
+            assert_eq!(c.theme, before);
         }
     }
 
