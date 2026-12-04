@@ -73,6 +73,11 @@ impl SettingsPanel {
                     "overview",
                     "current line",
                     "highlight",
+                    "cursor",
+                    "caret",
+                    "blink",
+                    "blame",
+                    "author",
                 ],
             ) {
                 section_heading(ui, "Editor");
@@ -148,6 +153,36 @@ impl SettingsPanel {
                         ui,
                         &mut config.editor.highlight_current_line,
                         "Highlight current line",
+                    );
+                }
+
+                if setting_matches(&q, &["cursor", "caret", "width", "thickness"]) {
+                    ui.horizontal(|ui| {
+                        ui.label("Cursor width");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let old = config.editor.cursor_width;
+                            ui.add(
+                                egui::Slider::new(&mut config.editor.cursor_width, 1.0..=6.0)
+                                    .step_by(0.5)
+                                    .suffix(" px"),
+                            );
+                            if config.editor.cursor_width != old {
+                                changed = true;
+                            }
+                        });
+                    });
+                    ui.add_space(4.0);
+                }
+
+                if setting_matches(&q, &["cursor", "caret", "blink", "blinking"]) {
+                    changed |= checkbox(ui, &mut config.editor.cursor_blink, "Blinking cursor");
+                }
+
+                if setting_matches(&q, &["inline", "blame", "author", "git", "commit"]) {
+                    changed |= checkbox(ui, &mut config.editor.inline_blame, "Inline blame");
+                    hint(
+                        ui,
+                        "Author, date and message of the last commit of the cursor's line, at its end.",
                     );
                 }
 

@@ -244,6 +244,85 @@ fn paint_occurrence(
     );
 }
 
+/// Badge text and color of a diagnostic severity.
+fn diagnostic_badge(sev: &crate::lsp::client::DiagSeverity) -> (&'static str, egui::Color32) {
+    use crate::lsp::client::DiagSeverity;
+    match sev {
+        DiagSeverity::Error => ("⛔ Error", egui::Color32::from_rgb(230, 70, 70)),
+        DiagSeverity::Warning => ("⚠ Warning", egui::Color32::from_rgb(230, 185, 30)),
+        _ => ("ℹ Info", egui::Color32::from_rgb(80, 130, 220)),
+    }
+}
+
+/// A diagnostic in a tooltip: its severity badge, then its message.
+fn diagnostic_label(ui: &mut egui::Ui, msg: &str, sev: &crate::lsp::client::DiagSeverity) {
+    let (badge, color) = diagnostic_badge(sev);
+    ui.label(egui::RichText::new(badge).color(color).size(11.0));
+    ui.add_space(2.0);
+    ui.label(
+        egui::RichText::new(msg)
+            .color(egui::Color32::from_rgb(220, 220, 220))
+            .size(13.0),
+    );
+}
+
+/// The blame of a line, a few columns after `end` (its text's end, at the
+/// row's vertical middle), dimmed.
+fn paint_inline_blame(
+    painter: &egui::Painter,
+    end: egui::Pos2,
+    text: &str,
+    font: &egui::FontId,
+    char_width: f32,
+    color: egui::Color32,
+) {
+    painter.text(
+        end + egui::vec2(3.0 * char_width, 0.0),
+        egui::Align2::LEFT_CENTER,
+        text,
+        egui::FontId::new(font.size * 0.9, font.family.clone()),
+        color,
+    );
+}
+
+/// A caret: a vertical bar from `top`, `height` tall, edged with the
+/// background color so it stands out from what touches it (the box of a
+/// matching bracket, of an occurrence, a selection).
+fn paint_caret(
+    painter: &egui::Painter,
+    top: egui::Pos2,
+    height: f32,
+    stroke: egui::Stroke,
+    bg: egui::Color32,
+) {
+    // Centered on the slot between two glyphs, whatever its width.
+    let x = top.x.round();
+    let seg = [egui::pos2(x, top.y), egui::pos2(x, top.y + height)];
+    painter.line_segment(seg, egui::Stroke::new(stroke.width + 2.0, bg));
+    painter.line_segment(seg, stroke);
+}
+
+/// The box around a bracket matching the one at the caret, `cell` being the
+/// bracket's character cell. Inset from the cell's sides: the caret stands on
+/// one of them and was lost in the box's edge.
+fn paint_bracket_match(painter: &egui::Painter, cell: egui::Rect) {
+    let r = cell.shrink2(egui::vec2(2.0, 1.0));
+    painter.rect_filled(
+        r,
+        2.0,
+        egui::Color32::from_rgba_unmultiplied(100, 160, 255, 40),
+    );
+    painter.rect_stroke(
+        r,
+        2.0,
+        egui::Stroke::new(
+            1.0_f32,
+            egui::Color32::from_rgba_unmultiplied(100, 160, 255, 160),
+        ),
+        egui::StrokeKind::Inside,
+    );
+}
+
 /// macOS: Cmd+Left/Right jump to the line start/end.
 fn line_edge_modifier(m: &egui::Modifiers, mac: bool) -> bool {
     mac && m.mac_cmd && !m.alt && !m.ctrl
@@ -406,6 +485,8 @@ pub struct Editor {
     pub blame_data: Vec<crate::git::BlameEntry>,
     /// Path that blame_data was loaded for.
     pub blame_path: Option<std::path::PathBuf>,
+    /// `content_version` of the text blame_data was computed for (-1: none).
+    pub blame_version: i32,
     /// Whether to show git blame in the gutter.
     pub show_blame: bool,
     /// Text the language module shows at the end of lines, by line.
@@ -578,6 +659,7 @@ impl Editor {
             diag_hover_severity: crate::lsp::client::DiagSeverity::Info,
             blame_data: vec![],
             blame_path: None,
+            blame_version: -1,
             show_blame: false,
             inline_hints: std::collections::HashMap::new(),
             inlays: std::collections::HashMap::new(),
@@ -658,6 +740,8 @@ impl Editor {
         self.find_matches.clear();
         self.diag_hover_msg = None;
         self.blame_data.clear();
+        self.blame_path = None;
+        self.blame_version = -1;
         self.inline_hints.clear();
         self.inlays.clear();
         self.inline_hints_asked = None;
@@ -885,6 +969,28 @@ impl Editor {
             self.extra_cursors.len(),
             self.content_version,
         )
+    }
+
+    /// What the end of line `line_idx` shows of its blame: only on the
+    /// caret's line, and only once the blame matches the text (not while it is
+    /// being computed after an edit, when its lines may have moved).
+    fn inline_blame_text(&self, line_idx: usize, config: &crate::config::Config) -> Option<String> {
+        if !config.editor.inline_blame
+            || line_idx != self.cursor.position().0
+            || self.blame_version != self.content_version
+            || self.blame_path.is_none()
+            || self.blame_path != self.current_path
+        {
+            return None;
+        }
+        let entry = self
+            .blame_data
+            .get(line_idx)
+            .filter(|e| e.line == line_idx)?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        Some(entry.inline_text(now))
     }
 
     /// Duplicate current line(s) below.
@@ -1240,15 +1346,9 @@ impl Editor {
             config.theme.foreground[1],
             config.theme.foreground[2],
         );
-        let accent_color = egui::Color32::from_rgb(
-            config.theme.accent[0],
-            config.theme.accent[1],
-            config.theme.accent[2],
-        );
         let line_num_color = palette.text_muted;
         let line_num_color_active = palette.text;
         let (cur_row_for_gutter, _) = self.cursor.position();
-        let cursor_color = accent_color;
         let find_highlight = egui::Color32::from_rgba_premultiplied(255, 200, 0, 35);
         let find_highlight_active = egui::Color32::from_rgba_premultiplied(255, 200, 0, 80);
         let blame_extra_width = if self.show_blame { 110.0f32 } else { 0.0f32 };
@@ -1455,7 +1555,15 @@ impl Editor {
                         }
                     }
                 } else if !response.hovered() {
-                    self.diag_hover_msg = None;
+                    // The hover card shows the diagnostic: keep it while the
+                    // pointer moves into the card (to its Go to Definition…).
+                    let in_card = self.hover_popup_rect.is_some_and(|r| {
+                        ui.input(|i| i.pointer.hover_pos())
+                            .is_some_and(|p| r.contains(p))
+                    });
+                    if !in_card {
+                        self.diag_hover_msg = None;
+                    }
                 }
 
                 // If an LSP hover response has arrived, apply it (overrides regex result).
@@ -2998,6 +3106,10 @@ impl Editor {
                     )
                 };
 
+                // The carets of this frame: the primary one blinks (if enabled),
+                // the extra ones don't.
+                let (caret, extra_caret) = self.caret_strokes(ui, fg_color, &config.editor);
+
                 // Iterate visible lines, skipping folded content
                 let mut line_idx = first_visible;
                 while line_idx < total_lines
@@ -3160,17 +3272,15 @@ impl Editor {
                     }
 
                     // Git blame in gutter
-                    if self.show_blame {
+                    if self.show_blame && self.blame_path == self.current_path {
                         if let Some(entry) = self.blame_data.get(line_idx) {
-                            let blame_text = format!(
-                                "{} {}",
-                                entry.commit_short,
-                                if entry.author.len() > 8 {
-                                    &entry.author[..8]
-                                } else {
-                                    &entry.author
-                                }
-                            );
+                            // By characters: a byte slice panics inside "Gérôme".
+                            let blame_text = if entry.committed {
+                                let author: String = entry.author.chars().take(8).collect();
+                                format!("{} {author}", entry.commit_short)
+                            } else {
+                                "uncommitted".to_string()
+                            };
                             painter.text(
                                 egui::pos2(rect.min.x + 2.0, y + line_height * 0.5),
                                 egui::Align2::LEFT_CENTER,
@@ -3257,13 +3367,14 @@ impl Editor {
                             rect,
                             x_start,
                             fg_color,
-                            cursor_color,
-                            accent_color,
+                            caret,
+                            extra_caret,
                             find_highlight,
                             find_highlight_active,
                             palette,
                             sel_range,
                             active_block,
+                            inline_blame: self.inline_blame_text(line_idx, config),
                         };
                         self.paint_wrapped_line(ui, &wp, line_idx, &line, y);
                         if self.fold_regions.iter().any(|(s, _)| *s == line_idx) {
@@ -3376,35 +3487,21 @@ impl Editor {
                         }
                     }
 
+                    // Carets: where they go now, painted after the text so no
+                    // glyph covers them.
                     let (cur_row, cur_col) = self.cursor.position();
+                    let mut carets: Vec<(f32, egui::Stroke)> = Vec::new();
                     if line_idx == cur_row {
                         // Cursor: measure actual pixel offset of char col in the line
                         let cx = text_origin + col_x(cur_col, false);
-                        // No caret (nor blink repaints) while another widget has
-                        // the focus.
-                        if self.has_focus {
-                            let (cursor_visible, next_transition) = self.caret_blink();
-                            if cursor_visible {
-                                text_painter.line_segment(
-                                    [egui::pos2(cx, y), egui::pos2(cx, y + line_height)],
-                                    egui::Stroke::new(2.0_f32, cursor_color),
-                                );
-                            }
-                            ui.ctx().request_repaint_after(next_transition);
-                        }
+                        carets.extend(caret.map(|s| (cx, s)));
                         // Update autocomplete popup anchor for this frame.
                         self.autocomplete.cursor_screen_pos = egui::pos2(cx, y + line_height);
                     }
-
-                    // Render extra cursors
                     for extra_cur in &self.extra_cursors {
                         let (ecr, ecc) = extra_cur.position();
                         if line_idx == ecr {
-                            let ecx = text_origin + col_x(ecc, false);
-                            text_painter.line_segment(
-                                [egui::pos2(ecx, y), egui::pos2(ecx, y + line_height)],
-                                egui::Stroke::new(2.0_f32, accent_color),
-                            );
+                            carets.push((text_origin + col_x(ecc, false), extra_caret));
                         }
                     }
 
@@ -3441,25 +3538,12 @@ impl Editor {
                         for (br, bc) in [(or, oc), (cr, cc)] {
                             if line_idx == br {
                                 let bx = x_start + col_x(bc, true) - self.scroll_offset.x;
-                                painter.rect_filled(
+                                paint_bracket_match(
+                                    &painter,
                                     egui::Rect::from_min_size(
                                         egui::pos2(bx, y),
                                         egui::vec2(char_width, line_height),
                                     ),
-                                    2.0,
-                                    egui::Color32::from_rgba_premultiplied(100, 160, 255, 50),
-                                );
-                                painter.rect_stroke(
-                                    egui::Rect::from_min_size(
-                                        egui::pos2(bx, y),
-                                        egui::vec2(char_width, line_height),
-                                    ),
-                                    2.0,
-                                    egui::Stroke::new(
-                                        1.0_f32,
-                                        egui::Color32::from_rgb(100, 160, 255),
-                                    ),
-                                    egui::StrokeKind::Inside,
                                 );
                             }
                         }
@@ -3530,20 +3614,47 @@ impl Editor {
                         galley,
                         fg_color,
                     );
+                    for (cx, stroke) in carets {
+                        paint_caret(
+                            &text_painter,
+                            egui::pos2(cx, y),
+                            line_height,
+                            stroke,
+                            bg_color,
+                        );
+                    }
 
                     // Inline hint (a translation…), after the line's text. Not on a
                     // long line, drawn by its visible columns only.
+                    let mut text_end = x_start - self.scroll_offset.x + text_width;
                     if let (Some(hint), false) = (self.inline_hints.get(&line_idx), long_line) {
-                        painter.with_clip_rect(text_clip).text(
-                            egui::pos2(
-                                x_start - self.scroll_offset.x + text_width + 2.0 * char_width,
-                                y + line_height * 0.5,
-                            ),
-                            egui::Align2::LEFT_CENTER,
-                            hint,
-                            font_id.clone(),
-                            egui::Color32::from_gray(120),
-                        );
+                        text_end = painter
+                            .with_clip_rect(text_clip)
+                            .text(
+                                egui::pos2(
+                                    x_start - self.scroll_offset.x + text_width + 2.0 * char_width,
+                                    y + line_height * 0.5,
+                                ),
+                                egui::Align2::LEFT_CENTER,
+                                hint,
+                                font_id.clone(),
+                                egui::Color32::from_gray(120),
+                            )
+                            .max
+                            .x;
+                    }
+                    // Blame of the caret's line, after it.
+                    if !long_line {
+                        if let Some(blame) = self.inline_blame_text(line_idx, config) {
+                            paint_inline_blame(
+                                &painter.with_clip_rect(text_clip),
+                                egui::pos2(text_end, y + line_height * 0.5),
+                                &blame,
+                                &font_id,
+                                char_width,
+                                palette.text_muted,
+                            );
+                        }
                     }
 
                     // Ctrl+hover underline (VSCode-style go-to-definition hint)
@@ -3820,6 +3931,7 @@ impl Editor {
                 }
 
                 // ── VSCode-style hover popup ──────────────────────────────────────
+                let mut hover_card_shown = false;
                 if let Some(sig) = self.hover_signature.clone() {
                     if !sig.is_empty() {
                         // Parse markdown into typed sections.
@@ -3923,6 +4035,9 @@ impl Editor {
                         };
 
                         let hover_word_for_goto = self.hover_word.clone();
+                        let diag_in_card = self.diag_hover_msg.clone().filter(|m| !m.is_empty());
+                        let diag_severity = self.diag_hover_severity.clone();
+                        hover_card_shown = true;
                         let area_resp = egui::Area::new(egui::Id::new("hover_sig_tooltip"))
                             .fixed_pos(anchor)
                             .order(egui::Order::Tooltip)
@@ -3938,6 +4053,14 @@ impl Editor {
                                     .inner_margin(egui::Margin::same(10))
                                     .show(ui, |ui| {
                                         ui.set_max_width(540.0);
+                                        // The diagnostic under the pointer comes first:
+                                        // a tooltip of its own would be under this card.
+                                        if let Some(msg) = diag_in_card.as_deref() {
+                                            diagnostic_label(ui, msg, &diag_severity);
+                                            ui.add_space(4.0);
+                                            ui.separator();
+                                            ui.add_space(4.0);
+                                        }
                                         egui::ScrollArea::vertical()
                                             .max_height(320.0)
                                             .id_salt("hover_scroll")
@@ -4040,17 +4163,10 @@ impl Editor {
                 }
 
                 // ── Diagnostic hover tooltip (styled by severity) ─────────────────
-                if let Some(ref diag_msg) = self.diag_hover_msg.clone() {
-                    if !diag_msg.is_empty() {
-                        let border_color = match self.diag_hover_severity {
-                            crate::lsp::client::DiagSeverity::Error => {
-                                egui::Color32::from_rgb(230, 70, 70)
-                            }
-                            crate::lsp::client::DiagSeverity::Warning => {
-                                egui::Color32::from_rgb(230, 185, 30)
-                            }
-                            _ => egui::Color32::from_rgb(80, 130, 220),
-                        };
+                // Inside the hover card when there is one.
+                if let Some(diag_msg) = self.diag_hover_msg.clone() {
+                    if !diag_msg.is_empty() && !hover_card_shown {
+                        let (_, border_color) = diagnostic_badge(&self.diag_hover_severity);
                         let diag_anchor = self.hover_pos + egui::vec2(0.0, line_height + 4.0);
                         egui::Area::new(egui::Id::new("diag_hover_tooltip"))
                             .fixed_pos(diag_anchor)
@@ -4064,25 +4180,7 @@ impl Editor {
                                     .inner_margin(egui::Margin::symmetric(10, 6))
                                     .show(ui, |ui| {
                                         ui.set_max_width(400.0);
-                                        // Severity badge
-                                        let badge = match self.diag_hover_severity {
-                                            crate::lsp::client::DiagSeverity::Error => "⛔ Error",
-                                            crate::lsp::client::DiagSeverity::Warning => {
-                                                "⚠ Warning"
-                                            }
-                                            _ => "ℹ Info",
-                                        };
-                                        ui.label(
-                                            egui::RichText::new(badge)
-                                                .color(border_color)
-                                                .size(11.0),
-                                        );
-                                        ui.add_space(2.0);
-                                        ui.label(
-                                            egui::RichText::new(diag_msg.as_str())
-                                                .color(egui::Color32::from_rgb(220, 220, 220))
-                                                .size(13.0),
-                                        );
+                                        diagnostic_label(ui, &diag_msg, &self.diag_hover_severity);
                                     });
                             });
                     }
@@ -6977,6 +7075,54 @@ bar",
     }
 
     #[test]
+    fn inline_blame_shows_on_the_caret_line_once_it_matches_the_text() {
+        let (_h, mut ed) = setup_path("a\nb\n", Some(PathBuf::from("main.rs")));
+        let config = crate::config::Config::default();
+        ed.blame_data = vec![
+            crate::git::BlameEntry {
+                author: "Alice".into(),
+                summary: "Add a".into(),
+                committed: true,
+                line: 0,
+                ..Default::default()
+            },
+            crate::git::BlameEntry {
+                line: 1,
+                ..Default::default()
+            },
+        ];
+        assert_eq!(
+            ed.inline_blame_text(0, &config),
+            None,
+            "not this file's yet"
+        );
+        ed.blame_path = ed.current_path.clone();
+        ed.blame_version = ed.content_version;
+        let text = ed.inline_blame_text(0, &config).unwrap();
+        assert!(
+            text.starts_with("Alice, ") && text.ends_with(" • Add a"),
+            "{text}"
+        );
+        assert_eq!(
+            ed.inline_blame_text(1, &config),
+            None,
+            "not the caret's line"
+        );
+        ed.cursor.set_position(1, 0);
+        assert_eq!(
+            ed.inline_blame_text(1, &config).as_deref(),
+            Some("You • Uncommitted changes")
+        );
+        // Edited since: the lines may have moved.
+        ed.blame_version -= 1;
+        assert_eq!(ed.inline_blame_text(1, &config), None);
+        ed.blame_version += 1;
+        let mut off = config.clone();
+        off.editor.inline_blame = false;
+        assert_eq!(ed.inline_blame_text(1, &off), None);
+    }
+
+    #[test]
     fn renders_gutter_decorations_and_tooltips() {
         let (mut h, mut ed) = setup_path(
             "fn main() {\n    call(a, b);\n\tx\n}\n",
@@ -6986,15 +7132,26 @@ bar",
         ed.blame_data = vec![
             crate::git::BlameEntry {
                 commit_short: "abc1234".into(),
-                author: "A very long author name".into(),
+                // Cut after 8 characters, inside a multi-byte one.
+                author: "Jérémie Lévêque".into(),
                 line: 0,
+                committed: true,
+                ..Default::default()
             },
             crate::git::BlameEntry {
                 commit_short: "def5678".into(),
                 author: "Bo".into(),
                 line: 1,
+                committed: true,
+                ..Default::default()
+            },
+            crate::git::BlameEntry {
+                line: 2,
+                ..Default::default()
             },
         ];
+        ed.blame_path = ed.current_path.clone();
+        ed.blame_version = ed.content_version;
         ed.line_diff = vec![diff::DIFF_ADDED, diff::DIFF_MODIFIED, DIFF_UNCHANGED];
         h.breakpoints.insert(1);
         let sevs = [

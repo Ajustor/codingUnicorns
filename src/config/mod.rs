@@ -387,6 +387,16 @@ pub struct EditorConfig {
     /// Hints language modules show at the end of lines (translations…).
     #[serde(default = "default_true")]
     pub inline_hints: bool,
+    /// Width of the caret, in points.
+    #[serde(default = "default_cursor_width")]
+    pub cursor_width: f32,
+    /// Whether the caret blinks (off: always shown).
+    #[serde(default = "default_true")]
+    pub cursor_blink: bool,
+    /// Author, date and message of the commit that last changed the line the
+    /// caret is on, at the end of that line.
+    #[serde(default = "default_true")]
+    pub inline_blame: bool,
 }
 
 impl Default for EditorConfig {
@@ -402,12 +412,19 @@ impl Default for EditorConfig {
             show_minimap: true,
             highlight_current_line: true,
             inline_hints: true,
+            cursor_width: default_cursor_width(),
+            cursor_blink: true,
+            inline_blame: true,
         }
     }
 }
 
 fn default_true() -> bool {
     true
+}
+
+fn default_cursor_width() -> f32 {
+    2.0
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

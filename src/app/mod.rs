@@ -22,6 +22,7 @@ use crate::ui::settings::SettingsPanel;
 use crate::ui::shortcuts::ShortcutsHelp;
 use crate::ui::statusbar::StatusBar;
 
+mod blame_ops;
 mod claude_ops;
 mod debug_ops;
 pub mod file_ops;
@@ -60,6 +61,8 @@ pub struct CodingUnicorns {
     pub parked_docs: std::collections::HashMap<PathBuf, crate::editor::ParkedDoc>,
     pub file_tree: FileTree,
     pub git_status: GitStatus,
+    /// Git blame computed in the background for the editor's file.
+    blame_jobs: blame_ops::BlameJobs,
     pub git_panel: crate::ui::git_panel::GitPanel,
     pub lsp: LspManager,
     pub pending_hover_id: Option<lsp_ops::PendingLsp>,
@@ -304,6 +307,7 @@ impl CodingUnicorns {
             editor: Editor::new(),
             file_tree: FileTree::new(),
             git_status: GitStatus::new(),
+            blame_jobs: Default::default(),
             git_panel: crate::ui::git_panel::GitPanel::new(),
             lsp: LspManager::new(),
             pending_hover_id: None,
@@ -1188,16 +1192,8 @@ impl eframe::App for CodingUnicorns {
             }
         }
 
-        // Reload blame data when path changes.
-        if self.editor.show_blame {
-            let current_path = self.editor.current_path.clone();
-            if current_path != self.editor.blame_path {
-                if let Some(ref path) = current_path {
-                    self.editor.blame_data = crate::git::blame_file(path);
-                    self.editor.blame_path = current_path.clone();
-                }
-            }
-        }
+        // Blame of the file (gutter and the caret's line), in the background.
+        self.update_blame(ctx);
 
         // Global shortcuts for new features.
         let (want_find_refs, want_rename, want_code_actions, want_blame) = ctx.input(|i| {
@@ -1221,12 +1217,6 @@ impl eframe::App for CodingUnicorns {
         }
         if want_blame {
             self.editor.show_blame = !self.editor.show_blame;
-            if self.editor.show_blame {
-                if let Some(ref path) = self.editor.current_path.clone() {
-                    self.editor.blame_data = crate::git::blame_file(path);
-                    self.editor.blame_path = self.editor.current_path.clone();
-                }
-            }
         }
 
         // Rename dialog

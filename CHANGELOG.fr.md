@@ -8,6 +8,35 @@ de mise à jour de l'application : les deux fichiers évoluent ensemble.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les
 numéros de version suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [Non publié]
+
+### Ajouté
+
+- Blame en ligne : la fin de la ligne du curseur indique qui l'a modifiée en
+  dernier, quand et pourquoi (`Alice, 3 days ago • Fix the parser`), ou qu'elle
+  n'est pas encore commitée. Il suit les modifications non enregistrées et se
+  désactive dans les réglages (**Inline blame**).
+- Réglages **Cursor width** (1 à 6 px) et **Blinking cursor**.
+
+### Corrigé
+
+- Le curseur se voit mieux : il prend la couleur du texte au lieu de l'accent
+  qui encadre le mot sous lui, est dessiné par-dessus le texte avec un liseré
+  de la couleur du fond, et ne touche plus la case d'une parenthèse
+  correspondante. Quand un autre panneau a le focus, il reste affiché, atténué.
+- Survoler une erreur ne la cache plus derrière la carte « Go to Definition » :
+  l'erreur s'affiche en haut de cette carte.
+- Aller à une définition dans le fichier ouvert déplace seulement le curseur :
+  le fichier n'est plus rechargé (ce qui perdait l'historique d'annulation, les
+  replis et le blame) ni rouvert dans le serveur de langage, ce qui pouvait
+  faire disparaître ses erreurs. Sous Windows, un emplacement envoyé avec une
+  lettre de lecteur en minuscule (`c:`) est bien le fichier ouvert.
+- Un fichier réaffiché est envoyé au serveur de langage comme une
+  modification, et non ouvert une seconde fois (une erreur de protocole sur
+  laquelle certains serveurs perdent ses erreurs).
+- Le blame de la marge ne plante plus sur un nom d'auteur accentué et revient
+  après le rechargement du fichier ; il est calculé en arrière-plan.
+
 ## [0.28.0] - 2026-12-03
 
 ### Ajouté
