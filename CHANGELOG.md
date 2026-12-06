@@ -8,6 +8,15 @@ translation, [`CHANGELOG.fr.md`](CHANGELOG.fr.md), is kept in step with it.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Linux install from the terminal:
+  `curl -fsSL https://ajustor.github.io/codingUnicorns/install-linux.sh | bash`
+  downloads the AppImage (checked against its SHA-256), adds it to the
+  applications menu and puts the `cu` command on the `PATH`.
+
 ## [0.30.2] - 2026-12-04
 
 ### Fixed

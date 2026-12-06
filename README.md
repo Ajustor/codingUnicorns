@@ -103,7 +103,14 @@ Depuis la [page de téléchargement](https://ajustor.github.io/codingUnicorns/fr
 
   Le script (`scripts/install-macos.sh`) télécharge le `.dmg` de la dernière version, vérifie son SHA-256, installe l'app dans `~/Apps` (`CU_INSTALL_DIR` pour un autre dossier, jamais un dossier nommé « Applications ») et ajoute `cu` au `PATH`. Téléchargée par `curl`, l'app n'a pas l'attribut de quarantaine : ni avertissement Gatekeeper, ni blocage sous macOS 26. Relancez la commande pour réinstaller.
 - **macOS**, sans le Terminal : ouvrez `coding-unicorns-macos-arm64.dmg` et glissez **Coding Unicorns** dans **Applications**. L'app est signée ad hoc, sans notarisation Apple : au premier lancement, clic droit → **Ouvrir** (ou Réglages Système → Confidentialité et sécurité → **Ouvrir quand même**). Si elle ne s'ouvre pas, son journal de lancement est dans `~/Library/Logs/Coding Unicorns/launch.log`.
-- **Linux** (x86_64) : `chmod +x coding-unicorns-linux-x64.AppImage` puis lancez-la (FUSE requis : paquet `libfuse2` ou `fuse`). Un intégrateur comme AppImageLauncher ou Gear Lever l'ajoute au menu des applications.
+- **Linux** (x86_64), recommandé : dans un terminal,
+
+  ```sh
+  curl -fsSL https://ajustor.github.io/codingUnicorns/install-linux.sh | bash
+  ```
+
+  Le script (`scripts/install-linux.sh`) télécharge l'AppImage de la dernière version, vérifie son SHA-256, l'installe dans `~/Applications` (`CU_INSTALL_DIR` pour un autre dossier), l'ajoute au menu des applications et met la commande `cu` dans le `PATH` (lien dans `~/.local/bin`, ajouté au fichier de démarrage du shell si besoin). Relancez la commande pour réinstaller ; l'app se met ensuite à jour toute seule.
+- **Linux**, à la main : `chmod +x coding-unicorns-linux-x64.AppImage` puis lancez-la (FUSE requis : paquet `libfuse2` ou `fuse`). Un intégrateur comme AppImageLauncher ou Gear Lever l'ajoute au menu des applications.
 - **Windows** : installateur `coding-unicorns-setup.msi`.
 
 Les binaires seuls (`coding-unicorns-linux-x64`, `coding-unicorns-macos-arm64`, `.exe`) restent publiés pour un usage en ligne de commande.

@@ -15,6 +15,7 @@ on:
       - 'scripts/build-pages.py'
       - 'scripts/build-site.sh'
       - 'scripts/install-macos.sh'
+      - 'scripts/install-linux.sh'
       - 'assets/icon.png'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
