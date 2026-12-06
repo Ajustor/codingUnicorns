@@ -8,6 +8,15 @@ de mise à jour de l'application : les deux fichiers évoluent ensemble.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les
 numéros de version suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [Non publié]
+
+### Ajouté
+
+- Installation sous Linux depuis le terminal :
+  `curl -fsSL https://ajustor.github.io/codingUnicorns/install-linux.sh | bash`
+  télécharge l'AppImage (vérifiée par son SHA-256), l'ajoute au menu des
+  applications et met la commande `cu` dans le `PATH`.
+
 ## [0.30.2] - 2026-12-04
 
 ### Corrigé
