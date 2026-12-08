@@ -217,6 +217,8 @@ jobs:
       # build: a local latest.json served over file:// stands in for the site.
       - name: Test the install script (Linux)
         if: matrix.os == 'ubuntu-latest'
+        # The build container's default shell is sh, without pipefail.
+        shell: bash
         run: |
           set -euo pipefail
           site="$RUNNER_TEMP/site"
