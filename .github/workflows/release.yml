@@ -213,6 +213,27 @@ jobs:
           # Running it again updates in place.
           bash scripts/install-macos.sh
 
+      # Run the terminal installer (scripts/install-linux.sh) against this
+      # build: a local latest.json served over file:// stands in for the site.
+      - name: Test the install script (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          set -euo pipefail
+          site="$RUNNER_TEMP/site"
+          mkdir -p "$site"
+          cp coding-unicorns-linux-x64.AppImage assets/icon.png "$site/"
+          sha=$(sha256sum "$site/coding-unicorns-linux-x64.AppImage" | cut -d' ' -f1)
+          # No jq in the build container; the script reads one field per line, as jq writes it.
+          printf '{\n  "version": "test",\n  "assets": [\n    {\n      "name": "%s",\n      "url": "%s",\n      "sha256": "%s"\n    }\n  ]\n}\n' \
+            coding-unicorns-linux-x64.AppImage "file://$site/coding-unicorns-linux-x64.AppImage" "$sha" \
+            > "$site/latest.json"
+          export CU_BASE_URL="file://$site" CU_INSTALL_DIR="$RUNNER_TEMP/Applications"
+          bash scripts/install-linux.sh
+          test "$(readlink "$HOME/.local/bin/cu")" = "$CU_INSTALL_DIR/coding-unicorns-linux-x64.AppImage"
+          test -x "$CU_INSTALL_DIR/coding-unicorns-linux-x64.AppImage"
+          # Running it again updates in place.
+          bash scripts/install-linux.sh
+
       # ── Windows extras ─────────────────────────────────────────────────────
 
       - name: Export icon (Windows)
