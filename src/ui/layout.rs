@@ -21,18 +21,33 @@ pub enum SidebarTab {
     Module(String),
 }
 
-/// Icon button at the right end of a tab bar (`tab_rect`). True when clicked.
-fn tab_bar_button(ui: &mut egui::Ui, tab_rect: egui::Rect, icon: &str, tooltip: &str) -> bool {
-    let rect = egui::Rect::from_min_size(
-        egui::pos2(tab_rect.right() - 30.0, tab_rect.top() + 3.0),
-        egui::vec2(26.0, 26.0),
-    );
-    ui.put(
-        rect,
-        egui::Button::new(RichText::new(icon).size(15.0)).frame(false),
-    )
-    .on_hover_text(tooltip)
-    .clicked()
+/// A pane's tabs on the panel color, `trailing` (the split button) after
+/// them. Returns the file to open, as [`crate::tabs::TabManager::show`].
+fn pane_tabs(
+    ui: &mut egui::Ui,
+    tabs: &mut crate::tabs::TabManager,
+    pane: usize,
+    p: &unicorns_ui::Palette,
+    trailing: impl FnOnce(&mut egui::Ui),
+) -> Option<std::path::PathBuf> {
+    egui::Frame::new()
+        .fill(p.panel)
+        .inner_margin(egui::Margin {
+            left: 4,
+            right: 4,
+            top: 4,
+            bottom: 0,
+        })
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            tabs.show(ui, egui::Id::new("editor_tabs").with(pane), p, trailing)
+        })
+        .inner
+}
+
+/// An icon button after a pane's tabs. True when clicked.
+fn pane_button(ui: &mut egui::Ui, icon: &str, tooltip: &str) -> bool {
+    unicorns_ui::kit::icon_button(ui, RichText::new(icon).size(15.0), tooltip).clicked()
 }
 
 /// Activity bar button: hover/active background, active border, icon.
@@ -41,27 +56,26 @@ fn activity_button(
     icon: &str,
     tooltip: &str,
     is_active: bool,
-    hover_bg: Color32,
-    accent: Color32,
+    p: &unicorns_ui::Palette,
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::click());
     let response = response.on_hover_text(tooltip);
     let painter = ui.painter();
+    // The controls' hover: the rows' (`hover`) hardly shows on the side fill
+    // of the light theme.
     if response.hovered() {
-        painter.rect_filled(rect, 0.0, hover_bg);
+        painter.rect_filled(rect, 0.0, p.control_hover);
     }
     if is_active {
         painter.line_segment(
             [rect.left_top(), rect.left_bottom()],
-            Stroke::new(2.0_f32, accent),
+            Stroke::new(2.0_f32, p.accent),
         );
     }
-    let icon_color = if is_active {
-        Color32::WHITE
-    } else if response.hovered() {
-        Color32::from_gray(220)
+    let icon_color = if is_active || response.hovered() {
+        p.text
     } else {
-        Color32::from_gray(160)
+        p.text_weak
     };
     painter.text(
         rect.center(),
@@ -183,183 +197,15 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
     }
 
-    TopBottomPanel::top("menu_bar").show(ctx, |ui| {
-        egui::menu::bar(ui, |ui| {
-            ui.menu_button("File", |ui| {
-                if ui
-                    .button(crate::keybinds::platform_label("New File          Ctrl+N"))
-                    .clicked()
-                {
-                    app.open_new_file();
-                    ui.close_menu();
-                }
-                ui.separator();
-                if ui
-                    .button(crate::keybinds::platform_label("Open Folder…     Ctrl+O"))
-                    .clicked()
-                {
-                    app.folder_pending = Some(app.trigger_open_folder());
-                    ui.close_menu();
-                }
-                ui.menu_button("Open Recent", |ui| {
-                    // Entries whose folder vanished are dropped when the list is shown.
-                    if app.config.prune_recent_workspaces() {
-                        app.config.save();
-                    }
-                    if app.config.recent_workspaces.is_empty() {
-                        ui.add_enabled(false, egui::Button::new("No recent folders"));
-                    }
-                    let mut picked = None;
-                    for ws in &app.config.recent_workspaces {
-                        if ui.button(ws.as_str()).clicked() {
-                            picked = Some(std::path::PathBuf::from(ws));
-                        }
-                    }
-                    ui.separator();
-                    let clear = ui
-                        .add_enabled(
-                            !app.config.recent_workspaces.is_empty(),
-                            egui::Button::new("Clear Recent"),
-                        )
-                        .clicked();
-                    if let Some(path) = picked {
-                        app.open_recent_workspace(path);
-                        ui.close_menu();
-                    } else if clear {
-                        app.clear_recent_workspaces();
-                        ui.close_menu();
-                    }
-                });
-                if ui
-                    .button(crate::keybinds::platform_label("Open File…  Ctrl+Shift+O"))
-                    .clicked()
-                {
-                    app.file_pending = Some(app.trigger_open_file());
-                    ui.close_menu();
-                }
-                ui.separator();
-                if ui
-                    .button(crate::keybinds::platform_label("Save              Ctrl+S"))
-                    .clicked()
-                {
-                    if app.save_editor_guarded(true) {
-                        app.toast("Saved");
-                    }
-                    ui.close_menu();
-                }
-                ui.separator();
-                if ui.button("Quit").clicked() {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-            });
-
-            ui.menu_button("View", |ui| {
-                if ui
-                    .button(crate::keybinds::platform_label("Toggle Sidebar  Ctrl+B"))
-                    .clicked()
-                {
-                    app.show_sidebar = !app.show_sidebar;
-                    ui.close_menu();
-                }
-                if ui
-                    .button(crate::keybinds::platform_label("Toggle Terminal  Ctrl+`"))
-                    .clicked()
-                {
-                    app.show_terminal = !app.show_terminal;
-                    ui.close_menu();
-                }
-                if ui
-                    .button(crate::keybinds::platform_label("Command Palette  Ctrl+P"))
-                    .clicked()
-                {
-                    app.command_palette.toggle();
-                    ui.close_menu();
-                }
-                if ui
-                    .button(crate::keybinds::platform_label(
-                        "Markdown Preview  Ctrl+Shift+V",
-                    ))
-                    .clicked()
-                {
-                    app.show_md_preview = !app.show_md_preview;
-                    ui.close_menu();
-                }
-                ui.separator();
-                if ui
-                    .button(crate::keybinds::platform_label("Settings   Ctrl+,"))
-                    .clicked()
-                {
-                    app.tab_manager.open_settings();
-                    app.settings_panel.open = true;
-                    ui.close_menu();
-                }
-            });
-
-            ui.menu_button("Git", |ui| {
-                if ui.button("Refresh Status").clicked() {
-                    app.git_status.refresh();
-                    ui.close_menu();
-                }
-            });
-
-            ui.menu_button("Help", |ui| {
-                if ui.button("Report an Issue…").clicked() {
-                    app.report_dialog.open();
-                    ui.close_menu();
-                }
-                ui.separator();
-                if ui.button("Welcome Tour").clicked() {
-                    app.tour.start();
-                    ui.close_menu();
-                }
-                if ui.button("Keyboard Shortcuts  F1").clicked() {
-                    app.shortcuts_help.toggle();
-                    ui.close_menu();
-                }
-            });
-
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                // Markdown preview toggle — shown only when the current file can be
-                // previewed. (Replaces the branch label here; the branch is still in
-                // the bottom status bar.)
-                let can_preview = app
-                    .editor
-                    .current_path
-                    .as_ref()
-                    .and_then(|p| p.extension())
-                    .and_then(|e| e.to_str())
-                    .map(|e| {
-                        matches!(
-                            e.to_lowercase().as_str(),
-                            "md" | "markdown" | "mdown" | "mkd"
-                        )
-                    })
-                    .unwrap_or(false);
-                if can_preview {
-                    let color = if app.show_md_preview {
-                        egui::Color32::from_rgb(120, 170, 255)
-                    } else {
-                        egui::Color32::from_gray(200)
-                    };
-                    let btn =
-                        egui::Button::new(egui::RichText::new("👁 Preview").small().color(color))
-                            .frame(false);
-                    if ui
-                        .add(btn)
-                        .on_hover_text(crate::keybinds::platform_label(
-                            "Toggle Markdown preview (Ctrl+Shift+V)",
-                        ))
-                        .clicked()
-                    {
-                        app.show_md_preview = !app.show_md_preview;
-                    }
-                }
-            });
-        });
-    });
+    crate::ui::title_bar::show(app, ctx);
 
     let status = TopBottomPanel::bottom("status_bar")
         .exact_height(22.0)
+        .frame(
+            egui::Frame::new()
+                .fill(app.palette.ui.night_deep)
+                .inner_margin(egui::Margin::symmetric(8, 2)),
+        )
         .show(ctx, |ui| {
             let lsp_status = {
                 let ext = app
@@ -402,11 +248,7 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
             .default_height(app.terminal_height)
             .frame(
                 egui::Frame::new()
-                    .fill(egui::Color32::from_rgb(
-                        app.config.theme.background[0],
-                        app.config.theme.background[1],
-                        app.config.theme.background[2],
-                    ))
+                    .fill(app.palette.bg)
                     .inner_margin(egui::Margin::ZERO),
             )
             .show_separator_line(false)
@@ -414,11 +256,7 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                 ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
 
                 // Tab bar — one tab per terminal instance
-                let tab_bg = egui::Color32::from_rgb(
-                    app.config.theme.background[0].saturating_add(7),
-                    app.config.theme.background[1].saturating_add(7),
-                    app.config.theme.background[2].saturating_add(7),
-                );
+                let tab_bg = app.palette.ui.panel;
                 let tab_height = 35.0;
                 let (tab_rect, _) = ui.allocate_exact_size(
                     egui::vec2(ui.available_width(), tab_height),
@@ -438,7 +276,7 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                 tab_ui.label(
                     egui::RichText::new(format!("{} TERMINAL", egui_phosphor::regular::TERMINAL))
                         .size(11.0)
-                        .color(egui::Color32::from_gray(150)),
+                        .color(app.palette.text_muted),
                 );
 
                 tab_ui.add_space(6.0);
@@ -451,15 +289,11 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                     let is_active = i == app.active_terminal;
                     let shell = app.terminals[i].shell_name.clone();
                     let tab_color = if is_active {
-                        egui::Color32::WHITE
+                        app.palette.text
                     } else {
-                        egui::Color32::from_gray(140)
+                        app.palette.text_muted
                     };
-                    let active_bar = egui::Color32::from_rgb(
-                        app.config.theme.accent[0],
-                        app.config.theme.accent[1],
-                        app.config.theme.accent[2],
-                    );
+                    let active_bar = app.palette.accent;
 
                     // Draw tab background if active
                     let tab_label_response = tab_ui.add(
@@ -547,7 +381,7 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                 if let Some(term) = app.terminals.get_mut(app.active_terminal) {
                     // PTY output wakes the UI by itself (`terminal::set_output_waker`),
                     // so it's drained promptly without redrawing every frame.
-                    term.show_content(ui, &app.config);
+                    term.show_content(ui, &app.palette.ui);
                 }
             });
         app.tour.anchors.terminal = Some(panel_response.response.rect);
@@ -563,28 +397,14 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
 
     // Activity bar (always visible, far left)
     {
-        let accent = Color32::from_rgb(
-            app.config.theme.accent[0],
-            app.config.theme.accent[1],
-            app.config.theme.accent[2],
-        );
-        let bar_bg = Color32::from_rgb(
-            app.config.theme.background[0].saturating_sub(5),
-            app.config.theme.background[1].saturating_sub(5),
-            app.config.theme.background[2].saturating_sub(5),
-        );
-        let hover_bg = Color32::from_rgb(
-            app.config.theme.background[0].saturating_add(20),
-            app.config.theme.background[1].saturating_add(20),
-            app.config.theme.background[2].saturating_add(20),
-        );
+        let p = app.palette.ui;
 
         let activity = SidePanel::left("activity_bar")
             .exact_width(48.0)
             .resizable(false)
             .frame(
                 egui::Frame::new()
-                    .fill(bar_bg)
+                    .fill(p.side)
                     .inner_margin(egui::Margin::ZERO),
             )
             .show_separator_line(false)
@@ -658,7 +478,7 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                     } else {
                         tooltip
                     };
-                    let response = activity_button(ui, &icon, tooltip, is_active, hover_bg, accent);
+                    let response = activity_button(ui, &icon, tooltip, is_active, &p);
                     if response.clicked() {
                         if is_active {
                             app.show_sidebar = false;
@@ -675,8 +495,7 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                     egui_phosphor::regular::DATABASE,
                     "Databases (storingUnicorns)",
                     false,
-                    hover_bg,
-                    accent,
+                    &p,
                 );
                 if databases.clicked() {
                     app.open_databases();
@@ -685,25 +504,8 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                 // Bottom-aligned settings gear
                 ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-                    let (rect, response) =
-                        ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::click());
-                    let response = response.on_hover_text("Settings");
-                    let painter = ui.painter();
-                    if response.hovered() {
-                        painter.rect_filled(rect, 0.0, hover_bg);
-                    }
-                    let gear_color = if response.hovered() {
-                        Color32::from_gray(220)
-                    } else {
-                        Color32::from_gray(160)
-                    };
-                    painter.text(
-                        rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        egui_phosphor::regular::GEAR,
-                        egui::FontId::proportional(22.0),
-                        gear_color,
-                    );
+                    let response =
+                        activity_button(ui, egui_phosphor::regular::GEAR, "Settings", false, &p);
                     if response.clicked() {
                         app.tab_manager.open_settings();
                         app.settings_panel.open = true;
@@ -715,6 +517,7 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
 
     if app.show_sidebar {
         let sidebar = SidePanel::left("sidebar")
+            .frame(egui::Frame::side_top_panel(&ctx.style()).fill(app.palette.ui.side))
             .resizable(true)
             .min_width(150.0)
             .default_width(app.sidebar_width)
@@ -1133,11 +936,7 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
     let central = CentralPanel::default()
         .frame(
             egui::Frame::new()
-                .fill(egui::Color32::from_rgb(
-                    app.config.theme.background[0],
-                    app.config.theme.background[1],
-                    app.config.theme.background[2],
-                ))
+                .fill(app.palette.bg)
                 .inner_margin(egui::Margin::ZERO),
         )
         .show(ctx, |ui| {
@@ -1183,8 +982,8 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                 // ── Split mode: left pane (full) + right pane (simplified) ──
                 let available = ui.available_rect_before_wrap();
                 let split_ratio = app.split_ratio;
-                let left_width = (available.width() * split_ratio - 1.0).max(80.0);
-                let right_width = (available.width() - left_width - 2.0).max(80.0);
+                let left_width = (available.width() * split_ratio - 1.0).max(MIN_PANE_W);
+                let right_width = (available.width() - left_width - 2.0).max(MIN_PANE_W);
 
                 // Left pane rect
                 let left_rect = egui::Rect::from_min_size(
@@ -1203,23 +1002,12 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                 );
 
                 // Draw separator
-                ui.painter().rect_filled(
-                    sep_rect,
-                    0.0,
-                    egui::Color32::from_rgb(
-                        app.config.theme.background[0].saturating_add(30),
-                        app.config.theme.background[1].saturating_add(30),
-                        app.config.theme.background[2].saturating_add(30),
-                    ),
-                );
+                ui.painter()
+                    .rect_filled(sep_rect, 0.0, app.palette.ui.border);
 
                 // Active pane highlight border
                 let active_pane = app.active_pane;
-                let accent_color = egui::Color32::from_rgb(
-                    app.config.theme.accent[0],
-                    app.config.theme.accent[1],
-                    app.config.theme.accent[2],
-                );
+                let accent_color = app.palette.accent;
                 if active_pane == 0 {
                     ui.painter().rect_stroke(
                         left_rect,
@@ -1255,26 +1043,9 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                 }
 
                 if !app.tab_manager.tabs.is_empty() {
-                    let (tab_rect, _) = left_ui.allocate_exact_size(
-                        egui::vec2(left_ui.available_width(), 32.0),
-                        egui::Sense::hover(),
-                    );
-                    left_ui.painter().rect_filled(
-                        tab_rect,
-                        0.0,
-                        egui::Color32::from_rgb(
-                            app.config.theme.background[0].saturating_add(7),
-                            app.config.theme.background[1].saturating_add(7),
-                            app.config.theme.background[2].saturating_add(7),
-                        ),
-                    );
-                    let mut tab_ui = left_ui.new_child(
-                        egui::UiBuilder::new()
-                            .max_rect(tab_rect)
-                            .layout(*left_ui.layout()),
-                    );
-                    tab_ui.spacing_mut().item_spacing = egui::vec2(4.0, 0.0);
-                    if let Some(path) = app.tab_manager.show(&mut tab_ui) {
+                    let p = app.palette.ui;
+                    if let Some(path) = pane_tabs(&mut left_ui, &mut app.tab_manager, 0, &p, |_| {})
+                    {
                         app.active_pane = 0;
                         app.open_file(path);
                     } else if app.tab_manager.tabs.is_empty() && app.editor.current_path.is_some() {
@@ -1385,35 +1156,15 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                 let mut close_split = false;
                 if let Some(ref mut tm2) = app.tab_manager2 {
                     if !tm2.tabs.is_empty() {
-                        let (tab_rect2, _) = right_ui.allocate_exact_size(
-                            egui::vec2(right_ui.available_width(), 32.0),
-                            egui::Sense::hover(),
-                        );
-                        right_ui.painter().rect_filled(
-                            tab_rect2,
-                            0.0,
-                            egui::Color32::from_rgb(
-                                app.config.theme.background[0].saturating_add(7),
-                                app.config.theme.background[1].saturating_add(7),
-                                app.config.theme.background[2].saturating_add(7),
-                            ),
-                        );
-                        let mut tab_ui2 = right_ui.new_child(
-                            egui::UiBuilder::new()
-                                .max_rect(tab_rect2.with_max_x(tab_rect2.right() - 34.0))
-                                .layout(*right_ui.layout()),
-                        );
-                        tab_ui2.spacing_mut().item_spacing = egui::vec2(4.0, 0.0);
-                        if let Some(path) = tm2.show(&mut tab_ui2) {
+                        let p = app.palette.ui;
+                        let close_tip = crate::keybinds::platform_label("Close split (Ctrl+\\)");
+                        if let Some(path) = pane_tabs(&mut right_ui, tm2, 1, &p, |ui| {
+                            close_split =
+                                pane_button(ui, egui_phosphor::regular::X_SQUARE, &close_tip);
+                        }) {
                             app.active_pane = 1;
                             open_path_pane2 = Some(path);
                         }
-                        close_split = tab_bar_button(
-                            &mut right_ui,
-                            tab_rect2,
-                            egui_phosphor::regular::X_SQUARE,
-                            &crate::keybinds::platform_label("Close split (Ctrl+\\)"),
-                        );
                     }
                 }
                 if close_split {
@@ -1458,6 +1209,24 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                         );
                     }
                 }
+                // The bar between the panes: dragged, it resizes them; double
+                // clicked, it splits in half. Registered after the panes so it
+                // wins the pointer over their edges.
+                let bar = ui.interact(
+                    sep_rect.expand2(egui::vec2(3.0, 0.0)),
+                    ui.id().with("split_bar"),
+                    egui::Sense::click_and_drag(),
+                );
+                if bar.hovered() || bar.dragged() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                    ui.painter().rect_filled(sep_rect, 0.0, app.palette.accent);
+                }
+                if bar.double_clicked() {
+                    app.split_ratio = 0.5;
+                } else if bar.dragged() {
+                    app.split_ratio =
+                        dragged_split_ratio(app.split_ratio, bar.drag_delta().x, available.width());
+                }
                 // The active pane is the one being typed in: clicks land on the
                 // editors, so the panes' own click sensors rarely see them.
                 if app.editor2.as_ref().is_some_and(|e| e.has_focus) {
@@ -1468,39 +1237,22 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
             } else {
                 // ── Single pane (existing behavior) ────────────────────────
                 if !app.tab_manager.tabs.is_empty() {
-                    // Draw the tab bar background explicitly to fill the full allocated height
-                    let (tab_rect, _) = ui.allocate_exact_size(
-                        egui::vec2(ui.available_width(), 32.0),
-                        egui::Sense::hover(),
-                    );
-                    ui.painter().rect_filled(
-                        tab_rect,
-                        0.0,
-                        egui::Color32::from_rgb(
-                            app.config.theme.background[0].saturating_add(7),
-                            app.config.theme.background[1].saturating_add(7),
-                            app.config.theme.background[2].saturating_add(7),
-                        ),
-                    );
-                    // The tabs stop short of the split button at the right end.
-                    let mut tab_ui = ui.new_child(
-                        egui::UiBuilder::new()
-                            .max_rect(tab_rect.with_max_x(tab_rect.right() - 34.0))
-                            .layout(*ui.layout()),
-                    );
-                    tab_ui.spacing_mut().item_spacing = egui::vec2(4.0, 0.0);
-                    if let Some(path) = app.tab_manager.show(&mut tab_ui) {
+                    let p = app.palette.ui;
+                    let split_tip = crate::keybinds::platform_label("Split editor (Ctrl+\\)");
+                    let mut split = false;
+                    if let Some(path) = pane_tabs(ui, &mut app.tab_manager, 0, &p, |ui| {
+                        split = pane_button(
+                            ui,
+                            egui_phosphor::regular::SQUARE_SPLIT_HORIZONTAL,
+                            &split_tip,
+                        );
+                    }) {
                         app.open_file(path);
                     } else if app.tab_manager.tabs.is_empty() && app.editor.current_path.is_some() {
                         // Last tab was closed via × — clear the editor so the welcome screen appears.
                         app.load_active_tab();
                     }
-                    if tab_bar_button(
-                        ui,
-                        tab_rect,
-                        egui_phosphor::regular::SQUARE_SPLIT_HORIZONTAL,
-                        &crate::keybinds::platform_label("Split editor (Ctrl+\\)"),
-                    ) {
+                    if split {
                         app.toggle_split();
                     }
                     // Keep settings_panel.open in sync with whether a settings tab exists
@@ -1701,6 +1453,10 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
     if crate::ui::widgets::render_toasts(ctx, app.palette, app.spacing, &mut app.toasts) {
         ctx.request_repaint_after(std::time::Duration::from_millis(50));
     }
+
+    // Without the system's frame, the window is resized from its edges
+    // (Windows, Linux; a no-op on macOS, maximized or full screen).
+    unicorns_ui::window::resize_edges(ctx);
 }
 
 /// Draw the tab of pull request `number` and apply what it asks for.
@@ -1788,9 +1544,100 @@ fn find_free_path(parent: &std::path::Path, base: &str, _is_dir: bool) -> std::p
     parent.join(base) // fallback
 }
 
+/// The narrowest a pane of the split view gets.
+const MIN_PANE_W: f32 = 80.0;
+
+/// The split view's ratio once its bar is dragged by `dx` across a width of
+/// `width`: both panes stay at least [`MIN_PANE_W`] wide.
+fn dragged_split_ratio(ratio: f32, dx: f32, width: f32) -> f32 {
+    if width < 2.0 * MIN_PANE_W {
+        return 0.5;
+    }
+    let min = MIN_PANE_W / width;
+    (ratio + dx / width).clamp(min, 1.0 - min)
+}
+
 #[cfg(test)]
 mod tests {
     use egui::{Event, Pos2, Rect};
+
+    #[test]
+    fn dragging_the_split_bar_moves_the_ratio_by_the_drag_share() {
+        let r = super::dragged_split_ratio(0.5, 100.0, 1000.0);
+        assert!((r - 0.6).abs() < 1e-6, "{r}");
+    }
+
+    #[test]
+    fn the_split_ratio_keeps_both_panes_at_least_minimum_wide() {
+        let min = super::MIN_PANE_W / 1000.0;
+        assert!((super::dragged_split_ratio(0.5, -900.0, 1000.0) - min).abs() < 1e-6);
+        assert!((super::dragged_split_ratio(0.5, 900.0, 1000.0) - (1.0 - min)).abs() < 1e-6);
+        // A window narrower than two panes splits in half.
+        assert_eq!(super::dragged_split_ratio(0.3, 10.0, 100.0), 0.5);
+    }
+
+    /// The seed colors are the theme's input: everything else draws with
+    /// the palette (the Unicorns theme ignores them).
+    /// The fills painted by a hovered activity button on the side fill of
+    /// `p`.
+    fn hovered_activity_fills(p: unicorns_ui::Palette) -> Vec<egui::Color32> {
+        let ctx = egui::Context::default();
+        let at = Pos2::new(24.0, 24.0);
+        let run = |events: Vec<Event>| {
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 400.0))),
+                events,
+                ..Default::default()
+            };
+            ctx.run(raw, |ctx| {
+                egui::SidePanel::left("activity_bar")
+                    .exact_width(48.0)
+                    .frame(egui::Frame::new().fill(p.side))
+                    .show(ctx, |ui| {
+                        super::activity_button(ui, "x", "tip", false, &p);
+                    });
+            })
+        };
+        run(vec![Event::PointerMoved(at)]);
+        let out = run(vec![Event::PointerMoved(at)]);
+        fn fills(shape: &egui::Shape, out: &mut Vec<egui::Color32>) {
+            match shape {
+                egui::Shape::Rect(r) => out.push(r.fill),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| fills(s, out)),
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        for c in &out.shapes {
+            fills(&c.shape, &mut found);
+        }
+        found
+    }
+
+    #[test]
+    fn activity_hover_shows_on_the_side_fill() {
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            let p = unicorns_ui::Palette::family(theme);
+            let fills = hovered_activity_fills(p);
+            assert!(fills.contains(&p.control_hover), "{theme:?}: {fills:?}");
+            assert_ne!(p.control_hover, p.side);
+        }
+    }
+
+    #[test]
+    fn only_the_theme_reads_the_seed_colors() {
+        let files = [
+            ("src/ui/layout.rs", include_str!("layout.rs")),
+            ("src/editor/mod.rs", include_str!("../editor/mod.rs")),
+            ("src/terminal/mod.rs", include_str!("../terminal/mod.rs")),
+        ];
+        for (file, source) in files {
+            for field in ["background", "foreground", "accent"] {
+                let seed = format!("theme.{field}");
+                assert!(!source.contains(&seed), "{file} reads {seed}");
+            }
+        }
+    }
 
     /// The sidebar of [`super::render`], drawn headlessly with the app's fonts
     /// and theme.
@@ -1995,7 +1842,7 @@ mod tests {
             "📁 Load from local folder",
             "📦 INSTALL FROM ZIP",
             "⚙ BUILD FROM SOURCES",
-            "📦 INSTALL GROUP FROM GIT",
+            "📦 GROUP FROM GIT",
             "CREATE EXTENSION",
         ] {
             sidebar.click(section, &mut show);

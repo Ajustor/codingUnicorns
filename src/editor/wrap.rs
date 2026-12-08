@@ -293,6 +293,8 @@ pub(super) struct WrapPaint<'a> {
     pub find_highlight: egui::Color32,
     pub find_highlight_active: egui::Color32,
     pub palette: crate::ui::theme::Palette,
+    /// Token colors readable on `palette.bg`.
+    pub syntax: super::highlight::SyntaxColors,
     pub sel_range: Option<((usize, usize), (usize, usize))>,
     pub active_block: Option<(usize, usize, usize)>,
     /// Blame of the line, shown after its text (the caret's line only).
@@ -470,7 +472,7 @@ impl Editor {
                     0.0,
                     egui::TextFormat {
                         font_id: p.font_id.clone(),
-                        color: tok.kind.color(),
+                        color: p.syntax.get(tok.kind),
                         ..Default::default()
                     },
                 );

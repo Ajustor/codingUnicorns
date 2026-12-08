@@ -66,9 +66,40 @@ pub(super) fn parse_hover_sections(text: &str) -> Vec<HoverSection> {
     sections
 }
 
+/// The colors of the hover card's prose, from the palette.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct ProseColors {
+    pub normal: egui::Color32,
+    pub bold: egui::Color32,
+    /// Inline code, readable on `code_bg`.
+    pub code: egui::Color32,
+    /// The fill of inline code and of code blocks.
+    pub code_bg: egui::Color32,
+}
+
+impl ProseColors {
+    pub(super) fn of(p: &crate::ui::theme::Palette) -> Self {
+        let code_bg = p.ui.field;
+        Self {
+            normal: p.text_muted,
+            bold: p.text,
+            code: unicorns_ui::color::readable_on(
+                egui::Color32::from_rgb(206, 145, 120),
+                code_bg,
+                4.5,
+            ),
+            code_bg,
+        }
+    }
+}
+
 /// Build a LayoutJob for a line of prose, interpreting inline markdown:
 /// `**bold**`, `*italic*`, `` `code` ``.
-pub(super) fn inline_markdown_job(text: &str, font_size: f32) -> egui::text::LayoutJob {
+pub(super) fn inline_markdown_job(
+    text: &str,
+    font_size: f32,
+    colors: ProseColors,
+) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob {
         wrap: egui::text::TextWrapping {
             max_width: 500.0,
@@ -77,10 +108,12 @@ pub(super) fn inline_markdown_job(text: &str, font_size: f32) -> egui::text::Lay
         ..Default::default()
     };
 
-    let normal_color = egui::Color32::from_rgb(204, 204, 204);
-    let bold_color = egui::Color32::WHITE;
-    let code_color = egui::Color32::from_rgb(206, 145, 120);
-    let code_bg = egui::Color32::from_rgb(40, 40, 40);
+    let ProseColors {
+        normal: normal_color,
+        bold: bold_color,
+        code: code_color,
+        code_bg,
+    } = colors;
 
     let prop = |sz: f32| egui::FontId::proportional(sz);
     let mono = |sz: f32| egui::FontId::monospace(sz);
@@ -295,7 +328,7 @@ mod tests {
     }
 
     fn segments(text: &str) -> Vec<Seg> {
-        let job = inline_markdown_job(text, 14.0);
+        let job = inline_markdown_job(text, 14.0, colors());
         job.sections
             .iter()
             .map(|s| Seg {
@@ -313,33 +346,49 @@ mod tests {
         segments(text).into_iter().map(|s| s.text).collect()
     }
 
-    const NORMAL: egui::Color32 = egui::Color32::from_rgb(204, 204, 204);
-    const CODE: egui::Color32 = egui::Color32::from_rgb(206, 145, 120);
+    fn colors() -> ProseColors {
+        ProseColors::of(&crate::ui::theme::Palette::from_theme(
+            &crate::config::Theme::default(),
+        ))
+    }
+
+    #[test]
+    fn prose_reads_on_the_card_and_code_on_its_fill_in_both_themes() {
+        for theme in [egui::Theme::Dark, egui::Theme::Light] {
+            let p = crate::ui::theme::Palette::from_ui(unicorns_ui::Palette::family(theme));
+            let c = ProseColors::of(&p);
+            let reads = |fg, bg| unicorns_ui::color::contrast(fg, bg) >= 4.5;
+            assert!(reads(c.normal, p.surface_raised), "{theme:?}");
+            assert!(reads(c.bold, p.surface_raised), "{theme:?}");
+            assert!(reads(c.code, c.code_bg), "{theme:?}");
+            assert_eq!(c.code_bg, p.ui.field);
+        }
+    }
 
     #[test]
     fn plain_text_is_a_single_normal_section() {
         let segs = segments("hello world");
         assert_eq!(segs.len(), 1);
         assert_eq!(segs[0].text, "hello world");
-        assert_eq!(segs[0].color, NORMAL);
+        assert_eq!(segs[0].color, colors().normal);
         assert!(!segs[0].italics);
         assert!(!segs[0].monospace);
         assert_eq!(segs[0].size, 14.0);
-        let job = inline_markdown_job("x", 14.0);
+        let job = inline_markdown_job("x", 14.0, colors());
         assert_eq!(job.wrap.max_width, 500.0);
     }
 
     #[test]
-    fn bold_markers_render_white() {
+    fn bold_markers_render_in_the_bold_color() {
         for src in ["a **bold** c", "a __bold__ c"] {
             let segs = segments(src);
             assert_eq!(
                 segs.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(),
                 vec!["a ", "bold", " c"]
             );
-            assert_eq!(segs[1].color, egui::Color32::WHITE);
+            assert_eq!(segs[1].color, colors().bold);
             assert!(!segs[1].italics);
-            assert_eq!(segs[2].color, NORMAL);
+            assert_eq!(segs[2].color, colors().normal);
         }
     }
 
@@ -349,7 +398,7 @@ mod tests {
             let segs = segments(src);
             assert_eq!(texts(src), vec!["see ", "this", " now"]);
             assert!(segs[1].italics);
-            assert_eq!(segs[1].color, NORMAL);
+            assert_eq!(segs[1].color, colors().normal);
         }
     }
 
@@ -362,9 +411,9 @@ mod tests {
         );
         for seg in &segs[1..4] {
             assert!(seg.monospace);
-            assert_eq!(seg.color, CODE);
+            assert_eq!(seg.color, colors().code);
             assert_eq!(seg.size, 13.0);
-            assert_eq!(seg.background, egui::Color32::from_rgb(40, 40, 40));
+            assert_eq!(seg.background, colors().code_bg);
         }
     }
 
@@ -378,7 +427,7 @@ mod tests {
         assert_eq!(texts("x **b"), vec!["x ", "b"]);
         assert_eq!(texts("x __bold"), vec!["x ", "bold"]);
         let segs = segments("x **bold");
-        assert_eq!(segs[1].color, egui::Color32::WHITE);
+        assert_eq!(segs[1].color, colors().bold);
     }
 
     #[test]

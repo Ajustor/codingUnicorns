@@ -18,5 +18,6 @@ pub mod settings;
 pub mod shortcuts;
 pub mod statusbar;
 pub mod theme;
+pub mod title_bar;
 pub mod tour;
 pub mod widgets;

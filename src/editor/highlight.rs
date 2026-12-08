@@ -20,6 +20,41 @@ pub enum TokenKind {
 }
 
 impl TokenKind {
+    /// Every kind, in declaration order: `ALL[k.index()] == k`.
+    pub const ALL: [TokenKind; 12] = [
+        TokenKind::Keyword,
+        TokenKind::KeywordType,
+        TokenKind::String,
+        TokenKind::Comment,
+        TokenKind::Number,
+        TokenKind::Function,
+        TokenKind::Macro,
+        TokenKind::Normal,
+        TokenKind::Class,
+        TokenKind::TypeParam,
+        TokenKind::Operator,
+        TokenKind::Property,
+    ];
+
+    /// The kind's place in [`Self::ALL`]. The match lists every kind: a new
+    /// one does not compile until it is given its place here.
+    pub const fn index(self) -> usize {
+        match self {
+            TokenKind::Keyword => 0,
+            TokenKind::KeywordType => 1,
+            TokenKind::String => 2,
+            TokenKind::Comment => 3,
+            TokenKind::Number => 4,
+            TokenKind::Function => 5,
+            TokenKind::Macro => 6,
+            TokenKind::Normal => 7,
+            TokenKind::Class => 8,
+            TokenKind::TypeParam => 9,
+            TokenKind::Operator => 10,
+            TokenKind::Property => 11,
+        }
+    }
+
     pub fn color(self) -> egui::Color32 {
         match self {
             TokenKind::Keyword => egui::Color32::from_rgb(197, 134, 192),
@@ -36,7 +71,56 @@ impl TokenKind {
             TokenKind::Property => egui::Color32::from_rgb(156, 220, 254),
         }
     }
+
+    /// The token's color drawn on `bg`: as is when it reads there (4.5:1),
+    /// else moved toward black or white until it does. Only the color drawn
+    /// on that background changes.
+    pub fn color_on(self, bg: egui::Color32) -> egui::Color32 {
+        unicorns_ui::color::readable_on(self.color(), bg, 4.5)
+    }
 }
+
+/// Every token kind's color on one background ([`TokenKind::color_on`]),
+/// computed once: rendering looks colors up instead of searching for a
+/// readable one per token.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct SyntaxColors {
+    bg: egui::Color32,
+    colors: [egui::Color32; TokenKind::ALL.len()],
+}
+
+impl SyntaxColors {
+    /// The colors of every kind drawn on `bg`.
+    pub fn on(bg: egui::Color32) -> Self {
+        Self {
+            bg,
+            colors: TokenKind::ALL.map(|kind| kind.color_on(bg)),
+        }
+    }
+
+    /// The background these colors read on.
+    pub fn bg(&self) -> egui::Color32 {
+        self.bg
+    }
+
+    /// The color of `kind` on [`Self::bg`].
+    pub fn get(&self, kind: TokenKind) -> egui::Color32 {
+        self.colors[kind.index()]
+    }
+}
+
+// Every entry of `ALL` sits at its kind's index: an `ALL` out of order, or
+// one holding a kind twice (and so missing another), does not compile.
+const _: () = {
+    let mut i = 0;
+    while i < TokenKind::ALL.len() {
+        assert!(
+            TokenKind::ALL[i].index() == i,
+            "TokenKind::ALL out of order"
+        );
+        i += 1;
+    }
+};
 
 #[derive(Clone, Debug)]
 pub struct Token {
@@ -244,6 +328,61 @@ mod tests {
     use crate::plugin::Plugin;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+
+    #[test]
+    fn all_holds_each_kind_at_its_index() {
+        for kind in TokenKind::ALL {
+            assert_eq!(TokenKind::ALL[kind.index()], kind);
+        }
+        let colors = SyntaxColors::on(egui::Color32::BLACK);
+        for kind in TokenKind::ALL {
+            assert_eq!(colors.get(kind), kind.color_on(egui::Color32::BLACK));
+        }
+    }
+
+    #[test]
+    fn all_lists_every_kind_once_in_order() {
+        // `Property` is the last variant: ALL ends there, one entry per index.
+        assert_eq!(TokenKind::ALL.len(), TokenKind::Property as usize + 1);
+        for (i, kind) in TokenKind::ALL.iter().enumerate() {
+            assert_eq!(*kind as usize, i, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn token_colors_read_on_the_unicorns_editor_backgrounds() {
+        for theme in [egui::Theme::Dark, egui::Theme::Light] {
+            let bg = unicorns_ui::Palette::family(theme).bg;
+            for kind in TokenKind::ALL {
+                let c = kind.color_on(bg);
+                let ratio = unicorns_ui::color::contrast(c, bg);
+                assert!(ratio >= 4.5, "{kind:?} on {theme:?}: {ratio:.2}");
+            }
+        }
+        // Already readable on the dark background: unchanged there.
+        let dark = unicorns_ui::Palette::family(egui::Theme::Dark).bg;
+        for kind in TokenKind::ALL {
+            assert_eq!(kind.color_on(dark), kind.color(), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn syntax_colors_hold_each_kind_color_on_their_background() {
+        let backgrounds = [
+            unicorns_ui::Palette::family(egui::Theme::Dark).bg,
+            unicorns_ui::Palette::family(egui::Theme::Light).bg,
+            unicorns_ui::Palette::family(egui::Theme::Light).control,
+            egui::Color32::WHITE,
+            egui::Color32::BLACK,
+        ];
+        for bg in backgrounds {
+            let table = SyntaxColors::on(bg);
+            assert_eq!(table.bg(), bg);
+            for kind in TokenKind::ALL {
+                assert_eq!(table.get(kind), kind.color_on(bg), "{kind:?} on {bg:?}");
+            }
+        }
+    }
 
     fn tok(text: &str, kind: TokenKind) -> Token {
         Token {

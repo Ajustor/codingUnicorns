@@ -305,7 +305,7 @@ Ces méthodes compilent le module sur votre machine et demandent donc une toolch
 | **📁 Load from local folder** | **Browse folder…** vers un dossier contenant un `manifest.toml` (réutilise `target/release` s'il est déjà compilé) |
 | **📦 INSTALL FROM ZIP** | **Browse ZIP…** vers une archive de dossiers `<module>/manifest.toml` + bibliothèque, puis choix des modules. Les dépendances ne sont **pas** installées |
 | **⚙ BUILD FROM SOURCES** | Chemin d'un workspace Cargo local → **▶ Select & Install**, puis choix des modules |
-| **📦 INSTALL GROUP FROM GIT** | URL d'un dépôt workspace (ex. `https://github.com/Ajustor/coding-unicorns-modules`) → **Install All** installe chaque membre qui a un `manifest.toml` |
+| **📦 GROUP FROM GIT** | URL d'un dépôt workspace (ex. `https://github.com/Ajustor/coding-unicorns-modules`) → **Install All** installe chaque membre qui a un `manifest.toml` |
 
 #### Mettre à jour et désinstaller
 

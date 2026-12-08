@@ -31,6 +31,34 @@ pub struct MinimapData<'a> {
     pub fold_regions: &'a [(usize, usize)],
 }
 
+/// The minimap's own colors over the editor's background `bg`: mixed toward
+/// white on a dark one, toward black on a light one, so the code and the
+/// viewport stand out on either.
+struct Shades {
+    /// The map's background, a shade off the editor's.
+    panel: egui::Color32,
+    /// The lines of code.
+    code: egui::Color32,
+    /// The visible part of the file.
+    viewport: egui::Color32,
+}
+
+impl Shades {
+    fn on(bg: egui::Color32) -> Self {
+        use crate::ui::theme::{is_dark, mix};
+        let toward = if is_dark(bg) {
+            egui::Color32::WHITE
+        } else {
+            egui::Color32::BLACK
+        };
+        Self {
+            panel: mix(bg, egui::Color32::BLACK, 0.03),
+            code: mix(bg, toward, 0.3),
+            viewport: mix(bg, toward, 0.6),
+        }
+    }
+}
+
 /// Renders the minimap overlay on the right side of the given rect.
 /// Returns the new scroll offset Y if the user clicked/dragged the minimap.
 pub fn render(
@@ -63,15 +91,13 @@ pub fn render(
     let line_height = data.line_height;
     let bg_color = data.bg_color;
     let accent_color = data.accent_color;
+    let shades = Shades::on(bg_color);
+    let with_alpha = |c: egui::Color32, a: f32| {
+        egui::Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a as u8)
+    };
 
     // ── Background ───────────────────────────────────────────────────────
-    let bg = egui::Color32::from_rgba_unmultiplied(
-        bg_color.r().saturating_sub(8),
-        bg_color.g().saturating_sub(8),
-        bg_color.b().saturating_sub(8),
-        (alpha * 255.0) as u8,
-    );
-    painter.rect_filled(minimap_rect, 0.0, bg);
+    painter.rect_filled(minimap_rect, 0.0, with_alpha(shades.panel, alpha * 255.0));
 
     // ── Scale ────────────────────────────────────────────────────────────
     // Use fixed LINE_PX per line, but clamp so the map fits in the rect.
@@ -155,12 +181,7 @@ pub fn render(
 
     // ── Code structure (per-line rendering) ──────────────────────────────
     let code_alpha = (alpha * 1.4).min(1.0);
-    let code_color = egui::Color32::from_rgba_unmultiplied(
-        bg_color.r().saturating_add(60),
-        bg_color.g().saturating_add(60),
-        bg_color.b().saturating_add(60),
-        (code_alpha * 200.0) as u8,
-    );
+    let code_color = with_alpha(shades.code, code_alpha * 200.0);
 
     // When the file has far more lines than the minimap has pixels (scale < 1px
     // per line), draw at most one rect per pixel row — otherwise we'd emit tens of
@@ -281,18 +302,11 @@ pub fn render(
         egui::pos2(minimap_rect.min.x, vp_y),
         egui::vec2(minimap_rect.width(), vp_h),
     );
-    painter.rect_filled(
-        vp_rect,
-        1.0,
-        egui::Color32::from_rgba_unmultiplied(180, 180, 180, (alpha * 50.0) as u8),
-    );
+    painter.rect_filled(vp_rect, 1.0, with_alpha(shades.viewport, alpha * 50.0));
     painter.rect_stroke(
         vp_rect,
         1.0,
-        egui::Stroke::new(
-            1.0_f32,
-            egui::Color32::from_rgba_unmultiplied(180, 180, 180, (alpha * 100.0) as u8),
-        ),
+        egui::Stroke::new(1.0_f32, with_alpha(shades.viewport, alpha * 100.0)),
         egui::StrokeKind::Inside,
     );
 
@@ -316,4 +330,89 @@ pub fn render(
     }
 
     new_scroll
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The fills of the rectangles the minimap paints over `bg`, hovered.
+    fn painted(bg: egui::Color32) -> Vec<egui::Color32> {
+        let lines: Vec<LineShape> = (0..40)
+            .map(|i| LineShape {
+                indent: i % 4,
+                content_len: 30,
+                blank: false,
+            })
+            .collect();
+        let data = MinimapData {
+            total_lines: lines.len(),
+            first_visible: 0,
+            visible_count: 10,
+            diagnostics: &[],
+            line_diff: &[],
+            find_matches: &[],
+            // Off the map: no cursor marker.
+            cursor_row: 10_000,
+            extra_cursor_rows: vec![],
+            line_height: 16.0,
+            bg_color: bg,
+            accent_color: egui::Color32::RED,
+            lines: &lines,
+            fold_regions: &[],
+        };
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 400.0));
+        let mut out = None;
+        // Hovered: the minimap fades in.
+        for _ in 0..20 {
+            let raw = egui::RawInput {
+                screen_rect: Some(screen),
+                events: vec![egui::Event::PointerMoved(egui::pos2(380.0, 100.0))],
+                ..Default::default()
+            };
+            out = Some(ctx.run(raw, |ctx| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ctx, |ui| {
+                        let painter = ui.painter().clone();
+                        render(ui, &painter, screen, &data);
+                    });
+            }));
+        }
+        fn fills(shape: &egui::Shape, out: &mut Vec<egui::Color32>) {
+            match shape {
+                egui::Shape::Rect(r) if r.fill.a() > 0 => out.push(r.fill),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| fills(s, out)),
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        for c in &out.unwrap().shapes {
+            fills(&c.shape, &mut found);
+        }
+        found
+    }
+
+    /// The opaque color of a translucent fill.
+    fn opaque(c: egui::Color32) -> egui::Color32 {
+        let [r, g, b, _] = c.to_srgba_unmultiplied();
+        egui::Color32::from_rgb(r, g, b)
+    }
+
+    #[test]
+    fn code_and_viewport_stand_out_on_light_and_dark_backgrounds() {
+        for p in [
+            unicorns_ui::Palette::family(egui::Theme::Light),
+            unicorns_ui::Palette::family(egui::Theme::Dark),
+        ] {
+            let fills = painted(p.bg);
+            // The map's own background, the 40 lines, the viewport.
+            assert!(fills.len() >= 42, "{fills:?}");
+            for c in &fills[1..] {
+                let ratio = unicorns_ui::color::contrast(opaque(*c), p.bg);
+                assert!(ratio >= 2.0, "{c:?} on {:?}: {ratio:.2}", p.bg);
+            }
+        }
+    }
 }

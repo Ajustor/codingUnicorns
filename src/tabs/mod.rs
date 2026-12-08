@@ -44,11 +44,6 @@ pub struct TabManager {
     pub close_request: Option<usize>,
     /// A bulk close picked in a tab's context menu, with that tab's id.
     pub bulk_close: Option<(CloseScope, usize)>,
-    /// The active tab as of the last tab bar frame.
-    seen_active: Option<usize>,
-    /// A newly active tab the tab bar scrolls to until it is fully visible
-    /// (on the first frames the bar's width is not known yet).
-    reveal: Option<usize>,
 }
 
 impl TabManager {
@@ -59,8 +54,6 @@ impl TabManager {
             next_id: 0,
             close_request: None,
             bulk_close: None,
-            seen_active: None,
-            reveal: None,
         }
     }
 
@@ -293,155 +286,86 @@ impl TabManager {
             .collect()
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui) -> Option<PathBuf> {
-        let mut to_open: Option<PathBuf> = None;
-        let mut activate_id: Option<usize> = None;
-        let mut to_close: Option<usize> = None;
-        let active_tab = self.active_tab;
+    /// Move the tab at index `from` to index `to` (a tab dragged in the
+    /// strip). Out of range: nothing.
+    pub fn move_tab(&mut self, from: usize, to: usize) {
+        if from >= self.tabs.len() || to >= self.tabs.len() {
+            return;
+        }
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+    }
 
-        let tabs_data: Vec<(usize, PathBuf, String, bool, Option<&'static str>)> = self
+    /// Draw the tabs with the family's tab strip (each tab at its full
+    /// width, the strip scrolled when they overflow) and apply what was done
+    /// to them; `trailing` draws after the last tab (the split button).
+    /// Returns the file to load: a file tab activated, or the one that took
+    /// over from a closed active tab.
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        id: egui::Id,
+        palette: &unicorns_ui::Palette,
+        trailing: impl FnOnce(&mut egui::Ui),
+    ) -> Option<PathBuf> {
+        let labels: Vec<String> = self.tabs.iter().map(tab_label).collect();
+        let tooltips: Vec<String> = self.tabs.iter().map(tab_tooltip).collect();
+        let icons: Vec<(&'static str, Option<egui::Color32>)> =
+            self.tabs.iter().map(tab_icon).collect();
+        let views: Vec<unicorns_ui::TabView> = self
             .tabs
             .iter()
-            .map(|t| {
-                (
-                    t.id,
-                    t.path.clone(),
-                    if t.is_deleted {
-                        format!("{} (deleted)", t.title)
-                    } else {
-                        t.title.clone()
-                    },
-                    t.is_modified,
-                    if t.pr.is_some() {
-                        Some(egui_phosphor::regular::GIT_PULL_REQUEST)
-                    } else if t.page.is_some() {
-                        Some(egui_phosphor::regular::PUZZLE_PIECE)
-                    } else if t.is_settings {
-                        Some(egui_phosphor::regular::GEAR)
-                    } else {
-                        None
-                    },
-                )
-            })
+            .zip(&labels)
+            .zip(&tooltips)
+            .zip(&icons)
+            .map(
+                |(((t, label), tooltip), (icon, icon_color))| unicorns_ui::TabView {
+                    key: t.id as u64,
+                    active: self.active_tab == Some(t.id),
+                    label,
+                    icon: Some(*icon),
+                    icon_color: *icon_color,
+                    modified: t.is_modified,
+                    tooltip: Some(tooltip),
+                },
+            )
             .collect();
-
-        // Tabs wider than the bar scroll (the wheel scrolls them too); the active
-        // tab is brought into view whenever it changes.
-        if self.seen_active != active_tab {
-            self.seen_active = active_tab;
-            self.reveal = active_tab;
+        let mut menu_close: Option<usize> = None;
+        let mut bulk: Option<(CloseScope, usize)> = None;
+        let strip = unicorns_ui::TabStrip {
+            shrink: false,
+            on_gradient: false,
+            ..unicorns_ui::TabStrip::new(id)
+        };
+        let out = strip.show(
+            ui,
+            &views,
+            palette,
+            |ui, key| tab_menu(ui, key as usize, &mut menu_close, &mut bulk),
+            trailing,
+        );
+        if bulk.is_some() {
+            self.bulk_close = bulk;
         }
-        let reveal = self.reveal;
-        let mut revealed = false;
-        egui::ScrollArea::horizontal()
-            .id_salt("tab_bar")
-            .auto_shrink([false, true])
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.style_mut().spacing.item_spacing.x = 0.0;
-                    for (tab_id, tab_path, tab_title, tab_modified, tab_special_icon) in &tabs_data
-                    {
-                        let is_active = active_tab == Some(*tab_id);
-                        let bg = if is_active {
-                            egui::Color32::from_rgb(30, 30, 30)
-                        } else {
-                            egui::Color32::from_rgb(45, 45, 45)
-                        };
-                        let frame_resp = egui::Frame::new().fill(bg).show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                if let Some(icon) = tab_special_icon {
-                                    ui.label(
-                                        egui::RichText::new(*icon)
-                                            .color(egui::Color32::from_gray(160))
-                                            .size(14.0),
-                                    );
-                                } else {
-                                    let name = tab_path
-                                        .file_name()
-                                        .map(|n| n.to_string_lossy())
-                                        .unwrap_or_else(|| tab_title.as_str().into());
-                                    let (icon, icon_color) = crate::filetree::file_icon(&name);
-                                    ui.label(
-                                        egui::RichText::new(icon).color(icon_color).size(14.0),
-                                    );
-                                }
-                                ui.add_space(2.0);
-                                let tab_label = if *tab_modified {
-                                    egui::RichText::new(format!("● {}", tab_title))
-                                        .color(egui::Color32::from_rgb(255, 180, 50))
-                                } else {
-                                    egui::RichText::new(tab_title.as_str()).color(if is_active {
-                                        egui::Color32::WHITE
-                                    } else {
-                                        egui::Color32::from_rgb(160, 160, 160)
-                                    })
-                                };
-                                let label_resp = ui.selectable_label(is_active, tab_label);
-                                if label_resp.clicked() {
-                                    if tab_special_icon.is_some() {
-                                        activate_id = Some(*tab_id);
-                                    } else {
-                                        to_open = Some(tab_path.clone());
-                                    }
-                                }
-                                label_resp.context_menu(|ui| {
-                                    if ui.button("Close").clicked() {
-                                        to_close = Some(*tab_id);
-                                        ui.close_menu();
-                                    }
-                                    let scopes = [
-                                        ("Close Others", CloseScope::Others),
-                                        ("Close to the Right", CloseScope::ToTheRight),
-                                        ("Close Saved", CloseScope::Saved),
-                                        ("Close All", CloseScope::All),
-                                    ];
-                                    for (label, scope) in scopes {
-                                        if ui.button(label).clicked() {
-                                            self.bulk_close = Some((scope, *tab_id));
-                                            ui.close_menu();
-                                        }
-                                    }
-                                });
-                                if ui.small_button("×").clicked() {
-                                    to_close = Some(*tab_id);
-                                }
-                            });
-                        });
-                        // Middle-click closes the tab.
-                        let tab_id_copy = *tab_id;
-                        if ui.input(|i| {
-                            i.pointer.button_released(egui::PointerButton::Middle)
-                                && i.pointer
-                                    .hover_pos()
-                                    .is_some_and(|p| frame_resp.response.rect.contains(p))
-                        }) {
-                            to_close = Some(tab_id_copy);
-                        }
-                        if reveal == Some(*tab_id) {
-                            let rect = frame_resp.response.rect;
-                            if ui.clip_rect().contains_rect(rect) {
-                                revealed = true;
-                            } else {
-                                frame_resp.response.scroll_to_me(None);
-                                ui.ctx().request_repaint();
-                            }
-                        }
-                        ui.separator();
+
+        let mut to_open: Option<PathBuf> = None;
+        let mut to_close = menu_close;
+        for event in out.events {
+            match event {
+                unicorns_ui::TabEvent::Activate(key) => {
+                    let id = key as usize;
+                    let file = self
+                        .tabs
+                        .iter()
+                        .find(|t| t.id == id)
+                        .map(|t| t.is_file().then(|| t.path.clone()));
+                    if let Some(file) = file {
+                        self.active_tab = Some(id);
+                        to_open = file;
                     }
-                })
-            });
-        if revealed {
-            self.reveal = None;
-        }
-
-        if let Some(id) = activate_id {
-            self.active_tab = Some(id);
-        }
-
-        if let Some(ref path) = to_open {
-            if let Some(tab) = self.tabs.iter().find(|t| &t.path == path) {
-                self.active_tab = Some(tab.id);
+                }
+                unicorns_ui::TabEvent::Close(key) => to_close = Some(key as usize),
+                unicorns_ui::TabEvent::Move { from, to } => self.move_tab(from, to),
             }
         }
 
@@ -465,6 +389,76 @@ impl TabManager {
             }
         }
         to_open
+    }
+}
+
+/// What a tab shows as its name.
+fn tab_label(t: &Tab) -> String {
+    if t.is_deleted {
+        format!("{} (deleted)", t.title)
+    } else {
+        t.title.clone()
+    }
+}
+
+/// What a tab shows on hover: its whole label (a long name is cut in the
+/// strip), the file's path for a file.
+fn tab_tooltip(t: &Tab) -> String {
+    if !t.is_file() {
+        return tab_label(t);
+    }
+    let path = t.path.display();
+    if t.is_deleted {
+        format!("{path} (deleted)")
+    } else {
+        path.to_string()
+    }
+}
+
+/// A tab's icon: its kind's for a pull request, a module page or the
+/// settings (in the tab's text color), the file type's otherwise (in the
+/// file type's color).
+fn tab_icon(t: &Tab) -> (&'static str, Option<egui::Color32>) {
+    use egui_phosphor::regular as ph;
+    if t.pr.is_some() {
+        (ph::GIT_PULL_REQUEST, None)
+    } else if t.page.is_some() {
+        (ph::PUZZLE_PIECE, None)
+    } else if t.is_settings {
+        (ph::GEAR, None)
+    } else {
+        let name = t
+            .path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| t.title.clone());
+        let (icon, color) = crate::filetree::file_icon(&name);
+        (icon, Some(color))
+    }
+}
+
+/// A tab's right-click menu: close it, or close a group of tabs around it.
+fn tab_menu(
+    ui: &mut egui::Ui,
+    id: usize,
+    close: &mut Option<usize>,
+    bulk: &mut Option<(CloseScope, usize)>,
+) {
+    if ui.button("Close").clicked() {
+        *close = Some(id);
+        ui.close_menu();
+    }
+    let scopes = [
+        ("Close Others", CloseScope::Others),
+        ("Close to the Right", CloseScope::ToTheRight),
+        ("Close Saved", CloseScope::Saved),
+        ("Close All", CloseScope::All),
+    ];
+    for (label, scope) in scopes {
+        if ui.button(label).clicked() {
+            *bulk = Some((scope, id));
+            ui.close_menu();
+        }
     }
 }
 
@@ -517,7 +511,12 @@ mod tests {
             let mut result = None;
             let out = self.ctx.run(raw, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    result = tm.show(ui);
+                    result = tm.show(
+                        ui,
+                        egui::Id::new("tabs"),
+                        &unicorns_ui::Palette::family(egui::Theme::Dark),
+                        |_| {},
+                    );
                 });
             });
             self.texts.clear();
@@ -572,6 +571,29 @@ mod tests {
             tm.open(PathBuf::from(p), String::new());
         }
         tm
+    }
+
+    #[test]
+    fn a_tab_shows_its_full_label_on_hover() {
+        let path = PathBuf::from("src").join("deep").join("b.rs");
+        let mut tm = manager_with(&["a.rs"]);
+        tm.open(path.clone(), String::new());
+        tm.set_deleted(&path, true);
+        tm.open_settings();
+        let mut h = Harness::new();
+        h.frame(&mut tm, vec![]);
+        let tip = format!("{} (deleted)", path.display());
+        for (label, tip) in [("b.rs (deleted)", tip.as_str()), ("Settings", "Settings")] {
+            let at = h.rect_of(label).center();
+            for _ in 0..90 {
+                h.frame(&mut tm, vec![egui::Event::PointerMoved(at)]);
+            }
+            assert!(
+                h.texts.iter().any(|(t, _)| t == tip),
+                "{label}: the tooltip shows {tip:?}; have {:?}",
+                h.texts
+            );
+        }
     }
 
     #[test]
@@ -793,8 +815,10 @@ mod tests {
         tm.open_settings();
         let mut h = Harness::new();
         assert!(h.frame(&mut tm, vec![]).is_none());
-        // Modified tabs get a bullet prefix; others show their plain title.
-        h.rect_of("● a.rs");
+        // Every tab shows its plain title; a modified one has a dot in
+        // place of its cross.
+        h.rect_of("a.rs");
+        h.rect_of("●");
         h.rect_of("b.rs");
         h.rect_of("Settings");
         assert_eq!(tm.tabs.len(), 3);
@@ -830,7 +854,7 @@ mod tests {
         let closes: Vec<egui::Rect> = h
             .texts
             .iter()
-            .filter(|(t, _)| t == "×")
+            .filter(|(t, _)| t == egui_phosphor::regular::X)
             .map(|(_, r)| *r)
             .collect();
         assert_eq!(closes.len(), 2);
@@ -861,7 +885,7 @@ mod tests {
         let pos = h
             .texts
             .iter()
-            .find(|(t, _)| t == "×")
+            .find(|(t, _)| t == egui_phosphor::regular::X)
             .map(|(_, r)| r.center())
             .unwrap();
         let ev = |pressed| egui::Event::PointerButton {
@@ -922,20 +946,23 @@ mod tests {
         tm.tabs[1].is_modified = true;
         let b_id = tm.tabs[1].id;
         let mut h = Harness::new();
-        let r = h.click(&mut tm, "● b.rs", egui::PointerButton::Middle);
+        let r = h.click(&mut tm, "b.rs", egui::PointerButton::Middle);
         assert_eq!(tm.tabs.len(), 2, "kept open until confirmed");
         assert_eq!(tm.close_request, Some(b_id));
         assert_eq!(r, None);
 
         // The × of a modified tab asks the same way.
         tm.close_request = None;
+        // The pointer leaves the tab (still over it, the tab shows its
+        // cross); the tab knows a frame later.
+        h.frame(&mut tm, vec![egui::Event::PointerGone]);
         h.frame(&mut tm, vec![]);
+        // The dot of the modified tab: the pointer over it shows the cross.
         let pos = h
             .texts
             .iter()
-            .filter(|(t, _)| t == "×")
+            .find(|(t, _)| t == "●")
             .map(|(_, r)| r.center())
-            .nth(1)
             .unwrap();
         let ev = |pressed| egui::Event::PointerButton {
             pos,
@@ -1048,7 +1075,7 @@ mod tests {
         let pos = h
             .texts
             .iter()
-            .filter(|(t, _)| t == "×")
+            .filter(|(t, _)| t == egui_phosphor::regular::X)
             .map(|(_, r)| r.center())
             .nth(1)
             .unwrap();
@@ -1075,5 +1102,118 @@ mod tests {
         assert_eq!(tm.close_request, None);
         // The file tab becomes active: it is returned to be loaded.
         assert_eq!(r, Some(PathBuf::from("/w/a.rs")));
+    }
+
+    fn text_colors(shape: &egui::Shape, out: &mut Vec<(String, egui::Color32)>) {
+        match shape {
+            egui::Shape::Text(t) => {
+                let color = t
+                    .galley
+                    .job
+                    .sections
+                    .first()
+                    .map_or(egui::Color32::TRANSPARENT, |s| s.format.color);
+                out.push((t.galley.text().to_string(), color));
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| text_colors(s, out)),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn file_tabs_show_their_icon_in_the_file_types_color() {
+        let mut tm = manager_with(&["src/main.rs"]);
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 200.0),
+            )),
+            ..Default::default()
+        };
+        let out = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                tm.show(
+                    ui,
+                    egui::Id::new("tabs"),
+                    &unicorns_ui::Palette::family(egui::Theme::Dark),
+                    |_| {},
+                );
+            });
+        });
+        let mut painted = Vec::new();
+        for c in &out.shapes {
+            text_colors(&c.shape, &mut painted);
+        }
+        let (glyph, color) = crate::filetree::file_icon("main.rs");
+        assert!(painted.contains(&(glyph.to_string(), color)), "{painted:?}");
+    }
+
+    #[test]
+    fn tabs_keep_their_width_and_scroll_when_they_overflow() {
+        let names: Vec<String> = (0..40)
+            .map(|i| format!("a_long_file_name_{i}.rs"))
+            .collect();
+        let paths: Vec<&str> = names.iter().map(String::as_str).collect();
+        // The first tab's label, with `n` tabs open and the first one active.
+        let first_label = |n: usize| {
+            let mut tm = manager_with(&paths[..n]);
+            tm.active_tab = Some(tm.tabs[0].id);
+            let mut h = Harness::new();
+            for _ in 0..30 {
+                h.frame(&mut tm, vec![]);
+            }
+            let last_shown = h
+                .texts
+                .iter()
+                .any(|(t, r)| t == paths[n - 1] && r.right() <= 1600.0);
+            (h.rect_of("a_long_file_name_0.rs").width(), last_shown)
+        };
+        let (few, few_last_shown) = first_label(3);
+        let (many, many_last_shown) = first_label(40);
+        assert_eq!(few, many, "tabs don't shrink");
+        assert!(few_last_shown);
+        assert!(!many_last_shown, "past the pane's width the strip scrolls");
+    }
+
+    #[test]
+    fn dragging_a_tab_reorders_the_tabs() {
+        let mut tm = manager_with(&["a.rs", "b.rs", "c.rs"]);
+        let mut h = Harness::new();
+        h.frame(&mut tm, vec![]);
+        let from = h.rect_of("a.rs").center();
+        // Past the middle of the last tab.
+        let to = h.rect_of("c.rs").right_center() + egui::vec2(10.0, 0.0);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        h.frame(
+            &mut tm,
+            vec![egui::Event::PointerMoved(from), button(from, true)],
+        );
+        for i in 1..=5 {
+            let at = from.lerp(to, i as f32 / 5.0);
+            h.frame(&mut tm, vec![egui::Event::PointerMoved(at)]);
+        }
+        h.frame(&mut tm, vec![button(to, false)]);
+        let titles: Vec<&str> = tm.tabs.iter().map(|t| t.title.as_str()).collect();
+        assert_eq!(titles, ["b.rs", "c.rs", "a.rs"]);
+    }
+
+    #[test]
+    fn move_tab_moves_and_ignores_out_of_range() {
+        let mut tm = manager_with(&["a.rs", "b.rs", "c.rs"]);
+        let active = tm.active_tab;
+        tm.move_tab(2, 0);
+        let titles: Vec<&str> = tm.tabs.iter().map(|t| t.title.as_str()).collect();
+        assert_eq!(titles, ["c.rs", "a.rs", "b.rs"]);
+        assert_eq!(tm.active_tab, active, "the active tab follows its id");
+        tm.move_tab(0, 9);
+        tm.move_tab(9, 0);
+        assert_eq!(tm.tabs.len(), 3);
+        assert_eq!(tm.tabs[0].title, "c.rs");
     }
 }

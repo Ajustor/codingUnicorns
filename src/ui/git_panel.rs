@@ -49,7 +49,10 @@ impl GitPanel {
             if git.ahead > 0 || git.behind > 0 {
                 ui.label(
                     egui::RichText::new(format!("↑{} ↓{}", git.ahead, git.behind))
-                        .color(egui::Color32::from_rgb(180, 180, 80))
+                        .color(unicorns_ui::kit::readable(
+                            ui,
+                            unicorns_ui::Palette::of(ui).warning,
+                        ))
                         .small(),
                 );
             }
@@ -115,7 +118,7 @@ impl GitPanel {
             ui.separator();
             ui.label(
                 egui::RichText::new(format!("Error: {err}"))
-                    .color(egui::Color32::from_rgb(220, 80, 80))
+                    .color(error_text(ui))
                     .small(),
             );
         }
@@ -157,14 +160,19 @@ impl GitPanel {
                             .unwrap_or(FileChangeKind::None);
                         let (icon, color) = file_kind_icon(&kind);
                         ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(icon).color(color).monospace().small());
+                            ui.label(
+                                egui::RichText::new(icon)
+                                    .color(unicorns_ui::kit::readable(ui, color))
+                                    .monospace()
+                                    .small(),
+                            );
                             ui.label(egui::RichText::new(path).small());
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
                                     if ui
                                         .small_button(
-                                            egui::RichText::new("−").color(egui::Color32::RED),
+                                            egui::RichText::new("−").color(error_text(ui)),
                                         )
                                         .on_hover_text("Unstage")
                                         .clicked()
@@ -207,15 +215,23 @@ impl GitPanel {
                             .unwrap_or(FileChangeKind::None);
                         let (icon, color) = file_kind_icon(&kind);
                         ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(icon).color(color).monospace().small());
+                            ui.label(
+                                egui::RichText::new(icon)
+                                    .color(unicorns_ui::kit::readable(ui, color))
+                                    .monospace()
+                                    .small(),
+                            );
                             ui.label(egui::RichText::new(path).small());
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
                                     if ui
-                                        .small_button(
-                                            egui::RichText::new("+").color(egui::Color32::GREEN),
-                                        )
+                                        .small_button(egui::RichText::new("+").color(
+                                            unicorns_ui::kit::readable(
+                                                ui,
+                                                unicorns_ui::Palette::of(ui).success,
+                                            ),
+                                        ))
                                         .on_hover_text("Stage")
                                         .clicked()
                                     {
@@ -233,7 +249,7 @@ impl GitPanel {
                 if staged.is_empty() && unstaged.is_empty() {
                     ui.label(
                         egui::RichText::new("No changes")
-                            .color(egui::Color32::GRAY)
+                            .color(weak_text(ui))
                             .small(),
                     );
                 }
@@ -332,10 +348,7 @@ impl GitPanel {
                                                 ),
                                                 egui::pos2(rect.left() + line_x, rect.bottom()),
                                             ],
-                                            egui::Stroke::new(
-                                                1.5_f32,
-                                                egui::Color32::from_gray(100),
-                                            ),
+                                            egui::Stroke::new(1.5_f32, weak_text(ui)),
                                         );
                                     }
 
@@ -344,7 +357,10 @@ impl GitPanel {
                                     painter.circle_stroke(
                                         dot_center,
                                         4.0,
-                                        egui::Stroke::new(1.0_f32, egui::Color32::from_gray(60)),
+                                        egui::Stroke::new(
+                                            1.0_f32,
+                                            unicorns_ui::Palette::of(ui).border,
+                                        ),
                                     );
 
                                     // Text: hash + message + branch tags
@@ -364,7 +380,7 @@ impl GitPanel {
                                         egui::Align2::LEFT_CENTER,
                                         text,
                                         egui::FontId::monospace(10.0),
-                                        egui::Color32::from_gray(200),
+                                        unicorns_ui::Palette::of(ui).text,
                                     );
                                 }
                             }
@@ -392,11 +408,14 @@ impl GitPanel {
                         .show(ui, |ui| {
                             for branch in &local {
                                 let icon = if branch.is_current { "●" } else { "○" };
-                                let color = if branch.is_current {
-                                    egui::Color32::GREEN
-                                } else {
-                                    egui::Color32::from_rgb(80, 140, 220)
-                                };
+                                let color = unicorns_ui::kit::readable(
+                                    ui,
+                                    if branch.is_current {
+                                        egui::Color32::GREEN
+                                    } else {
+                                        egui::Color32::from_rgb(80, 140, 220)
+                                    },
+                                );
                                 ui.horizontal(|ui| {
                                     ui.label(egui::RichText::new(icon).color(color).small());
                                     let label =
@@ -430,9 +449,8 @@ impl GitPanel {
                                             ui.separator();
                                             if ui
                                                 .button(
-                                                    egui::RichText::new("Delete…").color(
-                                                        egui::Color32::from_rgb(220, 80, 80),
-                                                    ),
+                                                    egui::RichText::new("Delete…")
+                                                        .color(error_text(ui)),
                                                 )
                                                 .clicked()
                                             {
@@ -488,7 +506,7 @@ impl GitPanel {
                         .default_open(false)
                         .show(ui, |ui| {
                             for branch in &remote {
-                                let color = egui::Color32::from_gray(140);
+                                let color = weak_text(ui);
                                 ui.horizontal(|ui| {
                                     ui.label(egui::RichText::new("○").color(color).small());
                                     let response = ui.label(
@@ -522,7 +540,7 @@ impl GitPanel {
                 if local.is_empty() && remote.is_empty() {
                     ui.label(
                         egui::RichText::new("No branches")
-                            .color(egui::Color32::GRAY)
+                            .color(weak_text(ui))
                             .small(),
                     );
                 }
@@ -557,7 +575,7 @@ impl GitPanel {
 
     /// Inline create / rename / delete-confirmation row under the header.
     fn show_branch_dialog(&mut self, ui: &mut egui::Ui, git: &mut GitStatus) {
-        let error_color = egui::Color32::from_rgb(220, 80, 80);
+        let error_color = error_text(ui);
         let mut close = false;
         match &self.branch_dialog {
             BranchDialog::None => return,
@@ -706,15 +724,12 @@ impl GitPanel {
                         egui::RichText::new(format!("stash@{{{}}}", entry.index))
                             .monospace()
                             .small()
-                            .color(egui::Color32::from_gray(140)),
+                            .color(weak_text(ui)),
                     );
                     ui.label(egui::RichText::new(&entry.message).small());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
-                            .small_button(
-                                egui::RichText::new("Drop")
-                                    .color(egui::Color32::from_rgb(220, 80, 80)),
-                            )
+                            .small_button(egui::RichText::new("Drop").color(error_text(ui)))
                             .on_hover_text("Delete this stash")
                             .clicked()
                         {
@@ -740,7 +755,7 @@ impl GitPanel {
             if git.stashes.is_empty() {
                 ui.label(
                     egui::RichText::new("No stashes")
-                        .color(egui::Color32::GRAY)
+                        .color(weak_text(ui))
                         .small(),
                 );
             }
@@ -770,7 +785,7 @@ impl GitPanel {
                 egui::RichText::new("CONFLICTS")
                     .strong()
                     .small()
-                    .color(egui::Color32::from_rgb(220, 80, 80)),
+                    .color(error_text(ui)),
             );
         });
 
@@ -779,7 +794,7 @@ impl GitPanel {
             ui.horizontal(|ui| {
                 ui.label(
                     egui::RichText::new("!")
-                        .color(egui::Color32::from_rgb(220, 80, 80))
+                        .color(error_text(ui))
                         .monospace()
                         .small(),
                 );
@@ -804,6 +819,16 @@ fn conflicted_paths(git: &GitStatus) -> Vec<String> {
         .collect()
 }
 
+/// Text in the error color, readable on the panel.
+fn error_text(ui: &egui::Ui) -> egui::Color32 {
+    unicorns_ui::kit::readable(ui, unicorns_ui::Palette::of(ui).error)
+}
+
+/// Secondary text: hashes, remote branches.
+fn weak_text(ui: &egui::Ui) -> egui::Color32 {
+    unicorns_ui::Palette::of(ui).text_weak
+}
+
 /// Small frameless icon button with a tooltip, for per-row actions.
 fn icon_button(ui: &mut egui::Ui, icon: &str, tooltip: &str) -> egui::Response {
     ui.add(egui::Button::new(egui::RichText::new(icon).small()).frame(false))
@@ -818,5 +843,128 @@ fn file_kind_icon(kind: &FileChangeKind) -> (&'static str, egui::Color32) {
         FileChangeKind::Renamed => ("R", egui::Color32::from_rgb(100, 150, 255)),
         FileChangeKind::Untracked => ("U", egui::Color32::from_rgb(100, 200, 100)),
         FileChangeKind::None => ("·", egui::Color32::GRAY),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::git::{BranchGraphEntry, FileStatus, StashEntry};
+
+    /// Every painted text section: its text and color.
+    fn sections(out: &egui::FullOutput) -> Vec<(String, egui::Color32)> {
+        fn walk(shape: &egui::Shape, out: &mut Vec<(String, egui::Color32)>) {
+            match shape {
+                egui::Shape::Text(t) => {
+                    for s in &t.galley.job.sections {
+                        let text = t.galley.job.text[s.byte_range.clone()].to_string();
+                        out.push((text, s.format.color));
+                    }
+                }
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        for c in &out.shapes {
+            walk(&c.shape, &mut found);
+        }
+        found
+    }
+
+    #[test]
+    fn the_panels_texts_read_on_the_light_palette() {
+        let light = unicorns_ui::Palette::family(egui::Theme::Light);
+        let mut git = GitStatus::new();
+        git.branch = "main".into();
+        git.ahead = 1;
+        git.behind = 2;
+        git.last_error = Some("boom".into());
+        let file = |path: &str, index, wt| FileStatus {
+            path: path.into(),
+            index_status: index,
+            wt_status: wt,
+            ..Default::default()
+        };
+        use FileChangeKind as K;
+        git.files = vec![
+            file("staged.rs", K::Added, K::None),
+            file("changed.rs", K::None, K::Modified),
+            file("gone.rs", K::None, K::Deleted),
+            file("new.rs", K::None, K::Untracked),
+            file("moved.rs", K::Renamed, K::None),
+            FileStatus {
+                conflicted: true,
+                ..file("clash.rs", K::None, K::Modified)
+            },
+        ];
+        git.graph_entries = vec![BranchGraphEntry {
+            short_hash: "abc1234".into(),
+            message: "graph message".into(),
+            branches: vec!["main".into()],
+            is_head: true,
+        }];
+        let branch = |name: &str, is_remote, is_current| BranchInfo {
+            name: name.into(),
+            is_remote,
+            is_current,
+        };
+        git.branches = vec![branch("main", false, true), branch("topic", false, false)];
+        git.stashes = vec![StashEntry {
+            index: 0,
+            message: "wip".into(),
+            oid: git2::Oid::zero(),
+        }];
+        let mut panel = GitPanel::new();
+        let ctx = egui::Context::default();
+        unicorns_ui::install_visuals(
+            &ctx,
+            &unicorns_ui::Palettes::family(),
+            egui::ThemePreference::Light,
+        );
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(600.0, 2000.0),
+            )),
+            ..Default::default()
+        };
+        let mut out = None;
+        for _ in 0..2 {
+            out = Some(ctx.run(raw.clone(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    panel.show(ui, &mut git, "");
+                });
+            }));
+        }
+        let painted = sections(&out.unwrap());
+        let expected = [
+            "\u{2191}1 \u{2193}2",
+            "Error: boom",
+            "abc1234 graph message [main]",
+            "main",
+            "topic",
+            "A",
+            "M",
+            "D",
+            "U",
+            "R",
+            "\u{2212}",
+            "+",
+            "CONFLICTS",
+            "!",
+        ];
+        for text in expected {
+            let colors: Vec<_> = painted.iter().filter(|(t, _)| t == text).collect();
+            assert!(!colors.is_empty(), "{text:?} painted: {painted:?}");
+            for (_, c) in colors {
+                let ratio = unicorns_ui::color::contrast(*c, light.panel);
+                assert!(
+                    ratio >= 4.5,
+                    "{text:?}: {c:?} on {:?}: {ratio:.2}",
+                    light.panel
+                );
+            }
+        }
     }
 }

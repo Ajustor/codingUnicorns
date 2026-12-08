@@ -181,9 +181,14 @@ impl RegistryBrowser {
         !finished.is_empty()
     }
 
-    /// Inline status for module `id`: text and whether it is an error.
-    pub fn status_text(&self, id: &str) -> Option<(String, egui::Color32)> {
-        let gray = egui::Color32::from_gray(170);
+    /// Inline status for module `id`: its text and color, from the palette
+    /// `p` (to be made readable on what it is drawn on).
+    pub fn status_text(
+        &self,
+        id: &str,
+        p: &unicorns_ui::Palette,
+    ) -> Option<(String, egui::Color32)> {
+        let gray = p.text_weak;
         let (text, color) = match self.statuses.get(id)? {
             RegistryInstallStatus::Downloading if self.jobs.contains_key(id) => {
                 ("Downloading…".to_string(), gray)
@@ -191,17 +196,14 @@ impl RegistryBrowser {
             RegistryInstallStatus::Downloading => ("Queued…".to_string(), gray),
             RegistryInstallStatus::Installing => ("Installing…".to_string(), gray),
             RegistryInstallStatus::InstallingDep(step) => (format!("↳ {step}"), gray),
-            RegistryInstallStatus::Done { warnings } if warnings.is_empty() => (
-                "✓ Installed".to_string(),
-                egui::Color32::from_rgb(100, 200, 100),
-            ),
+            RegistryInstallStatus::Done { warnings } if warnings.is_empty() => {
+                ("✓ Installed".to_string(), p.success)
+            }
             RegistryInstallStatus::Done { warnings } => (
                 format!("✓ Installed with warnings: {}", warnings.join("; ")),
-                egui::Color32::from_rgb(255, 200, 60),
+                p.warning,
             ),
-            RegistryInstallStatus::Failed(e) => {
-                (format!("✗ {e}"), egui::Color32::from_rgb(240, 80, 80))
-            }
+            RegistryInstallStatus::Failed(e) => (format!("✗ {e}"), p.error),
         };
         Some((text, color))
     }
@@ -214,6 +216,8 @@ impl RegistryBrowser {
         registry: &ExtensionRegistry,
         url: &str,
     ) -> Option<String> {
+        let p = unicorns_ui::Palette::of(ui);
+        let weak = readable(ui, p.text_weak);
         if url.trim().is_empty() {
             ui.label(
                 egui::RichText::new(
@@ -221,7 +225,7 @@ impl RegistryBrowser {
                      Set a registry URL in Settings → Extensions to browse modules.",
                 )
                 .size(11.0)
-                .color(egui::Color32::GRAY),
+                .color(weak),
             );
             return None;
         }
@@ -252,7 +256,7 @@ impl RegistryBrowser {
                 ui.label(
                     egui::RichText::new("Loading module registry…")
                         .size(11.0)
-                        .color(egui::Color32::GRAY),
+                        .color(weak),
                 );
             }
             IndexState::Failed(e) => {
@@ -260,7 +264,7 @@ impl RegistryBrowser {
                     egui::Label::new(
                         egui::RichText::new(format!("✗ {e}"))
                             .size(11.0)
-                            .color(egui::Color32::from_rgb(240, 80, 80)),
+                            .color(readable(ui, p.error)),
                     )
                     .wrap(),
                 );
@@ -280,7 +284,7 @@ impl RegistryBrowser {
                         remote_registry::platform_key()
                     ))
                     .size(11.0)
-                    .color(egui::Color32::GRAY),
+                    .color(weak),
                 );
             }
         });
@@ -307,15 +311,11 @@ impl RegistryBrowser {
             ui.group(|ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new(&module.name)
-                            .strong()
-                            .color(egui::Color32::WHITE),
-                    );
+                    ui.label(egui::RichText::new(&module.name).strong().color(p.text));
                     ui.label(
                         egui::RichText::new(format!("v{}", module.version))
                             .small()
-                            .color(egui::Color32::from_gray(140)),
+                            .color(weak),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if busy {
@@ -323,25 +323,16 @@ impl RegistryBrowser {
                             return;
                         }
                         let clicked = match &action {
-                            ModuleAction::Install => ui
-                                .add(
-                                    egui::Button::new(
-                                        egui::RichText::new("Install")
-                                            .small()
-                                            .color(egui::Color32::WHITE),
-                                    )
-                                    .fill(egui::Color32::from_rgb(0, 120, 212)),
-                                )
-                                .clicked(),
+                            ModuleAction::Install => {
+                                let button =
+                                    accent_button(ui, egui::RichText::new("Install").small());
+                                ui.add(button).clicked()
+                            }
                             ModuleAction::Update(v) => ui
-                                .add(
-                                    egui::Button::new(
-                                        egui::RichText::new(format!("Update to {v}"))
-                                            .small()
-                                            .color(egui::Color32::WHITE),
-                                    )
-                                    .fill(egui::Color32::from_rgb(0, 140, 80)),
-                                )
+                                .add(filled_button(
+                                    egui::RichText::new(format!("Update to {v}")).small(),
+                                    egui::Color32::from_rgb(0, 140, 80),
+                                ))
                                 .clicked(),
                             ModuleAction::Installed => {
                                 ui.add_enabled(
@@ -354,7 +345,7 @@ impl RegistryBrowser {
                                 ui.label(
                                     egui::RichText::new("Not available for this platform")
                                         .small()
-                                        .color(egui::Color32::from_gray(120)),
+                                        .color(weak),
                                 );
                                 false
                             }
@@ -381,7 +372,7 @@ impl RegistryBrowser {
                         egui::Label::new(
                             egui::RichText::new(&module.description)
                                 .size(11.0)
-                                .color(egui::Color32::from_gray(160)),
+                                .color(weak),
                         )
                         .wrap(),
                     );
@@ -398,11 +389,12 @@ impl RegistryBrowser {
                     ui.label(
                         egui::RichText::new(details.join(" · "))
                             .size(11.0)
-                            .color(egui::Color32::from_gray(120)),
+                            .color(weak),
                     );
                 }
 
-                if let Some((text, color)) = self.status_text(&module.id) {
+                if let Some((text, color)) = self.status_text(&module.id, &p) {
+                    let color = readable(ui, color);
                     ui.add(egui::Label::new(egui::RichText::new(text).small().color(color)).wrap());
                 }
             });
@@ -412,7 +404,7 @@ impl RegistryBrowser {
             ui.label(
                 egui::RichText::new("No modules match your search.")
                     .size(11.0)
-                    .color(egui::Color32::from_gray(140)),
+                    .color(weak),
             );
         }
 
@@ -425,12 +417,199 @@ impl RegistryBrowser {
 
 /// Red *Uninstall* button shared by the registry and the installed list.
 pub(crate) fn uninstall_button() -> egui::Button<'static> {
-    egui::Button::new(
-        egui::RichText::new(format!("{} Uninstall", egui_phosphor::regular::TRASH))
-            .small()
-            .color(egui::Color32::WHITE),
+    filled_button(
+        egui::RichText::new(format!("{} Uninstall", egui_phosphor::regular::TRASH)).small(),
+        egui::Color32::from_rgb(170, 50, 50),
     )
-    .fill(egui::Color32::from_rgb(170, 50, 50))
+}
+
+/// `color` made light or dark enough to be read (4.5:1) as text on the
+/// panels and on the side bar, where the extension panels are drawn.
+pub(crate) fn readable(ui: &egui::Ui, color: egui::Color32) -> egui::Color32 {
+    let p = unicorns_ui::Palette::of(ui);
+    let on_panel = unicorns_ui::color::readable_on(color, p.panel, 4.5);
+    unicorns_ui::color::readable_on(on_panel, p.side, 4.5)
+}
+
+/// A button filled with the palette's accent, its text the accent's.
+pub(crate) fn accent_button(
+    ui: &egui::Ui,
+    text: impl Into<egui::RichText>,
+) -> egui::Button<'static> {
+    let accent = unicorns_ui::Palette::of(ui).accent;
+    egui::Button::new(text.into().color(crate::ui::theme::on(accent))).fill(accent)
+}
+
+/// A button filled with `hue`, darkened until its white text reads on it
+/// (4.5:1).
+pub(crate) fn filled_button(
+    text: impl Into<egui::RichText>,
+    hue: egui::Color32,
+) -> egui::Button<'static> {
+    let white = egui::Color32::WHITE;
+    egui::Button::new(text.into().color(white))
+        .fill(unicorns_ui::color::darken_until(hue, white, 4.5))
+}
+
+/// Paint checks shared by the extension panels' tests.
+#[cfg(test)]
+pub(crate) mod paint_check {
+    use egui::{Color32, Rect, Shape};
+    use unicorns_ui::color::contrast;
+
+    /// The family's light palette, the one a light system gets.
+    pub(crate) fn light() -> unicorns_ui::Palette {
+        unicorns_ui::Palette::family(egui::Theme::Light)
+    }
+
+    /// A context drawing with the family's light palette.
+    pub(crate) fn light_ctx() -> egui::Context {
+        let ctx = egui::Context::default();
+        unicorns_ui::install_visuals(
+            &ctx,
+            &unicorns_ui::Palettes::family(),
+            egui::ThemePreference::Light,
+        );
+        ctx
+    }
+
+    /// Runs `frames` frames of `draw` in a tall central panel filled with
+    /// `fill` (the side bar's, or the panels'), `events` in the first one.
+    pub(crate) fn render(
+        ctx: &egui::Context,
+        fill: Color32,
+        frames: usize,
+        events: Vec<egui::Event>,
+        mut draw: impl FnMut(&mut egui::Ui),
+    ) -> egui::FullOutput {
+        let mut events = Some(events);
+        let mut last = None;
+        for _ in 0..frames.max(1) {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(380.0, 2400.0),
+                )),
+                events: events.take().unwrap_or_default(),
+                ..Default::default()
+            };
+            last = Some(ctx.run(input, |ctx| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::central_panel(&ctx.style()).fill(fill))
+                    .show(ctx, |ui| draw(ui));
+            }));
+        }
+        last.expect("a frame")
+    }
+
+    /// Each opaque text painted in `out` (faded, disabled text is left
+    /// out), its visible part only: the string, the opaque fill drawn behind
+    /// it and the colors of its sections.
+    pub(crate) fn texts_on_backdrops(
+        out: &egui::FullOutput,
+    ) -> Vec<(String, Color32, Vec<Color32>)> {
+        fn flatten<'a>(shape: &'a Shape, clip: Rect, out: &mut Vec<(Rect, &'a Shape)>) {
+            match shape {
+                Shape::Vec(v) => v.iter().for_each(|s| flatten(s, clip, out)),
+                s => out.push((clip, s)),
+            }
+        }
+        let mut shapes = Vec::new();
+        for c in &out.shapes {
+            flatten(&c.shape, c.clip_rect, &mut shapes);
+        }
+        let mut found = Vec::new();
+        for (i, (clip, shape)) in shapes.iter().enumerate() {
+            let Shape::Text(t) = shape else {
+                continue;
+            };
+            let text = t.galley.text();
+            let area = t.galley.rect.translate(t.pos.to_vec2()).intersect(*clip);
+            if text.trim().is_empty() || !area.is_positive() {
+                continue;
+            }
+            let colors: Vec<Color32> = t
+                .galley
+                .job
+                .sections
+                .iter()
+                .map(|s| {
+                    let c = t.override_text_color.unwrap_or(s.format.color);
+                    if c == Color32::PLACEHOLDER {
+                        t.fallback_color
+                    } else {
+                        c
+                    }
+                })
+                .collect();
+            if t.opacity_factor < 1.0 || colors.iter().any(|c| c.a() < 255) {
+                continue;
+            }
+            let backdrop = shapes[..i].iter().rev().find_map(|(_, s)| match s {
+                Shape::Rect(r) if r.fill.a() == 255 && r.rect.contains_rect(area) => Some(r.fill),
+                _ => None,
+            });
+            let backdrop = backdrop.unwrap_or_else(|| panic!("an opaque fill under {text:?}"));
+            found.push((text.to_string(), backdrop, colors));
+        }
+        found
+    }
+
+    /// Asserts every opaque text of `out` reads at 4.5:1 on what is drawn
+    /// behind it, and returns them.
+    pub(crate) fn assert_readable(out: &egui::FullOutput) -> Vec<(String, Color32, Vec<Color32>)> {
+        let found = texts_on_backdrops(out);
+        let bad: Vec<String> = found
+            .iter()
+            .flat_map(|(text, bg, colors)| {
+                colors
+                    .iter()
+                    .filter(|c| contrast(**c, *bg) < 4.5)
+                    .map(move |c| format!("{text:?}: {c:?} on {bg:?} ({:.2})", contrast(*c, *bg)))
+            })
+            .collect();
+        assert!(bad.is_empty(), "unreadable texts:\n{}", bad.join("\n"));
+        found
+    }
+
+    /// The backdrop and colors of the text `text`, which must be painted.
+    pub(crate) fn find<'a>(
+        found: &'a [(String, Color32, Vec<Color32>)],
+        text: &str,
+    ) -> &'a (String, Color32, Vec<Color32>) {
+        found
+            .iter()
+            .find(|(t, _, _)| t == text)
+            .unwrap_or_else(|| panic!("{text:?} is painted"))
+    }
+
+    /// Where the text `text` is painted in `out`.
+    pub(crate) fn text_pos(out: &egui::FullOutput, text: &str) -> Option<egui::Pos2> {
+        fn walk(shape: &Shape, text: &str) -> Option<egui::Pos2> {
+            match shape {
+                Shape::Vec(v) => v.iter().find_map(|s| walk(s, text)),
+                Shape::Text(t) if t.galley.text() == text => {
+                    Some(t.pos + t.galley.rect.center().to_vec2())
+                }
+                _ => None,
+            }
+        }
+        out.shapes.iter().find_map(|c| walk(&c.shape, text))
+    }
+
+    /// The events of a click at `pos`: the press's frame, then the release's.
+    pub(crate) fn click_at(pos: egui::Pos2) -> [Vec<egui::Event>; 2] {
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        [
+            vec![egui::Event::PointerMoved(pos), button(true)],
+            vec![button(false), egui::Event::PointerGone],
+        ]
+    }
 }
 
 #[cfg(test)]
@@ -455,7 +634,7 @@ mod tests {
         b.request_install(module("a.update"), vec!["rs".into()]);
         assert!(b.is_busy("a.fresh") && b.is_busy("a.update"));
         assert_eq!(
-            b.status_text("a.fresh").unwrap().0,
+            b.status_text("a.fresh", &paint_check::light()).unwrap().0,
             "Queued…",
             "not started before the app unloads plugins"
         );
@@ -478,20 +657,30 @@ mod tests {
     #[test]
     fn status_text_reports_errors_and_warnings() {
         let mut b = RegistryBrowser::new();
-        assert!(b.status_text("x").is_none());
+        assert!(b.status_text("x", &paint_check::light()).is_none());
         b.statuses
             .insert("x".into(), RegistryInstallStatus::Failed("boom".into()));
-        assert_eq!(b.status_text("x").unwrap().0, "✗ boom");
+        assert_eq!(
+            b.status_text("x", &paint_check::light()).unwrap().0,
+            "✗ boom"
+        );
         b.statuses.insert(
             "x".into(),
             RegistryInstallStatus::Done {
                 warnings: vec!["npm missing".into()],
             },
         );
-        assert!(b.status_text("x").unwrap().0.contains("npm missing"));
+        assert!(b
+            .status_text("x", &paint_check::light())
+            .unwrap()
+            .0
+            .contains("npm missing"));
         b.statuses
             .insert("x".into(), RegistryInstallStatus::Done { warnings: vec![] });
-        assert_eq!(b.status_text("x").unwrap().0, "✓ Installed");
+        assert_eq!(
+            b.status_text("x", &paint_check::light()).unwrap().0,
+            "✓ Installed"
+        );
     }
 
     #[test]
@@ -571,5 +760,132 @@ description = \"\"
         frame(vec![egui::Event::PointerMoved(buttons[0]), press(true)]);
         let (_, clicked) = frame(vec![press(false)]);
         assert_eq!(clicked.as_deref(), Some("a.inst"));
+    }
+
+    /// A registry with every kind of row: installed, to update, to install
+    /// and not available here, with descriptions, details and statuses.
+    fn every_row(tmp: &std::path::Path) -> (ExtensionRegistry, RegistryBrowser) {
+        for (id, version) in [("a.inst", "1.0.0"), ("a.upd", "0.9.0")] {
+            let dir = tmp.join(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join("manifest.toml"),
+                format!(
+                    "[extension]\nid = \"{id}\"\nname = \"{id}\"\nversion = \"{version}\"\n\
+                     description = \"\"\n"
+                ),
+            )
+            .unwrap();
+        }
+        let mut reg = ExtensionRegistry::new_in(tmp.to_path_buf());
+        reg.load_installed();
+        let asset = format!(
+            r#""assets":{{"{}":{{"url":"https://example.invalid/m.zip"}}}}"#,
+            remote_registry::platform_key()
+        );
+        let row = |id: &str, name: &str, asset: &str| {
+            format!(
+                r#"{{"id":"{id}","dir":"d","name":"{name}","version":"1.0.0",
+                    "description":"What {name} does","languages":["rs"],
+                    "lsp_server":"ls"{asset}}}"#
+            )
+        };
+        let with_asset = format!(",{asset}");
+        reg.remote_index = Some(
+            remote_registry::parse_index(&format!(
+                r#"{{"schema":1,"release":"r1","modules":[{},{},{},{}]}}"#,
+                row("a.inst", "Inst", &with_asset),
+                row("a.upd", "Upd", &with_asset),
+                row("a.new", "New", &with_asset),
+                row("a.na", "Na", ""),
+            ))
+            .unwrap(),
+        );
+        let mut b = RegistryBrowser::new();
+        b.state = IndexState::Loaded;
+        b.loaded_url = "u".into();
+        b.statuses.insert(
+            "a.inst".into(),
+            RegistryInstallStatus::Done { warnings: vec![] },
+        );
+        b.statuses.insert(
+            "a.upd".into(),
+            RegistryInstallStatus::Done {
+                warnings: vec!["npm missing".into()],
+            },
+        );
+        b.statuses
+            .insert("a.new".into(), RegistryInstallStatus::Failed("boom".into()));
+        b.statuses
+            .insert("a.na".into(), RegistryInstallStatus::Downloading);
+        (reg, b)
+    }
+
+    #[test]
+    fn registry_rows_read_on_the_light_palette() {
+        use paint_check::*;
+        let tmp = tempfile::tempdir().unwrap();
+        let (reg, mut b) = every_row(tmp.path());
+        let p = light();
+        // The side bar's fill, where the app shows it, and the panels'.
+        for fill in [p.side, p.panel] {
+            let ctx = light_ctx();
+            let out = render(&ctx, fill, 3, vec![], |ui| {
+                b.show(ui, &reg, "u");
+            });
+            let found = assert_readable(&out);
+            for text in [
+                "Inst",
+                "v1.0.0",
+                "What New does",
+                "Languages: rs · LSP: ls",
+                "✓ Installed",
+                "✓ Installed with warnings: npm missing",
+                "✗ boom",
+                "Queued…",
+                "Not available for this platform",
+                "Update to 1.0.0",
+            ] {
+                find(&found, text);
+            }
+            // Install is the accent's button, its text the accent's.
+            let (_, bg, colors) = find(&found, "Install");
+            assert_eq!(*bg, p.accent);
+            assert_eq!(colors, &vec![crate::ui::theme::on(p.accent)]);
+            let uninstall = format!("{} Uninstall", egui_phosphor::regular::TRASH);
+            let uninstalls: Vec<_> = found.iter().filter(|(t, _, _)| *t == uninstall).collect();
+            assert_eq!(uninstalls.len(), 2, "the installed modules");
+        }
+    }
+
+    #[test]
+    fn registry_messages_read_on_the_light_palette() {
+        use paint_check::*;
+        let tmp = tempfile::tempdir().unwrap();
+        let (reg, mut b) = every_row(tmp.path());
+        let p = light();
+        let ctx = light_ctx();
+        let out = render(&ctx, p.side, 2, vec![], |ui| {
+            b.show(ui, &reg, " ");
+        });
+        find(&assert_readable(&out), "The module registry is disabled.\nSet a registry URL in Settings → Extensions to browse modules.");
+
+        b.state = IndexState::Failed("offline".into());
+        let out = render(&ctx, p.side, 2, vec![], |ui| {
+            b.show(ui, &reg, "u");
+        });
+        find(&assert_readable(&out), "✗ offline");
+
+        let mut reg = reg;
+        reg.remote_index.as_mut().unwrap().modules.clear();
+        b.state = IndexState::Loaded;
+        let out = render(&ctx, p.side, 2, vec![], |ui| {
+            b.show(ui, &reg, "u");
+        });
+        let found = assert_readable(&out);
+        find(&found, "No modules match your search.");
+        assert!(found
+            .iter()
+            .any(|(t, _, _)| t.starts_with("0 module(s) · r1")));
     }
 }

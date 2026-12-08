@@ -99,6 +99,7 @@ fn append_with_inlays(
     font_id: &egui::FontId,
     char_width: f32,
     palette: &crate::ui::theme::Palette,
+    syntax: &highlight::SyntaxColors,
 ) {
     let margin = INLAY_MARGIN * char_width;
     let mut pending = inlays.iter().peekable();
@@ -122,7 +123,7 @@ fn append_with_inlays(
     for tok in tokens {
         let format = egui::TextFormat {
             font_id: font_id.clone(),
-            color: tok.kind.color(),
+            color: syntax.get(tok.kind),
             ..Default::default()
         };
         let mut piece = String::new();
@@ -201,7 +202,7 @@ fn fold_marker_x(gutter_width: f32) -> f32 {
     gutter_width - FOLD_MARKER_W / 2.0
 }
 use highlight::Highlighter;
-use hover::{inline_markdown_job, parse_hover_sections, HoverSection};
+use hover::{inline_markdown_job, parse_hover_sections, HoverSection, ProseColors};
 use indent::detect_indent;
 use std::path::PathBuf;
 use utils::{find_next_occurrence, get_word_at};
@@ -263,16 +264,19 @@ fn diagnostic_badge(sev: &crate::lsp::client::DiagSeverity) -> (&'static str, eg
     }
 }
 
-/// A diagnostic in a tooltip: its severity badge, then its message.
-fn diagnostic_label(ui: &mut egui::Ui, msg: &str, sev: &crate::lsp::client::DiagSeverity) {
+/// A diagnostic in a tooltip on the palette's raised surface: its severity
+/// badge, then its message.
+fn diagnostic_label(
+    ui: &mut egui::Ui,
+    msg: &str,
+    sev: &crate::lsp::client::DiagSeverity,
+    palette: &crate::ui::theme::Palette,
+) {
     let (badge, color) = diagnostic_badge(sev);
+    let color = unicorns_ui::color::readable_on(color, palette.surface_raised, 4.5);
     ui.label(egui::RichText::new(badge).color(color).size(11.0));
     ui.add_space(2.0);
-    ui.label(
-        egui::RichText::new(msg)
-            .color(egui::Color32::from_rgb(220, 220, 220))
-            .size(13.0),
-    );
+    ui.label(egui::RichText::new(msg).color(palette.text).size(13.0));
 }
 
 /// The blame of a line, a few columns after `end` (its text's end, at the
@@ -601,6 +605,9 @@ pub struct Editor {
     minimap_lines_version: i32,
     /// The word that was highlighted (to avoid recomputing when cursor moves within same word).
     word_occurrences_word: String,
+    /// Salt of this editor's widget ids: two editors shown side by side
+    /// (the split view) never share one.
+    ui_salt: u64,
 }
 
 impl Editor {
@@ -619,7 +626,9 @@ impl Editor {
     }
 
     pub fn new() -> Self {
+        static NEXT_SALT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         Self {
+            ui_salt: NEXT_SALT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             buffer: Buffer::new(),
             cursor: Cursor::new(),
             extra_cursors: vec![],
@@ -1170,6 +1179,31 @@ impl Editor {
         palette: crate::ui::theme::Palette,
         spacing: crate::ui::theme::Spacing,
     ) {
+        ui.push_id(self.ui_salt, |ui| {
+            self.show_scoped(
+                ui,
+                config,
+                plugin_manager,
+                lsp_hover,
+                breakpoint_lines,
+                palette,
+                spacing,
+            )
+        });
+    }
+
+    /// [`Self::show`] inside this editor's own id scope.
+    #[allow(clippy::too_many_arguments)]
+    fn show_scoped(
+        &mut self,
+        ui: &mut egui::Ui,
+        config: &crate::config::Config,
+        plugin_manager: &crate::plugin::manager::PluginManager,
+        lsp_hover: Option<String>,
+        breakpoint_lines: &std::collections::HashSet<usize>,
+        palette: crate::ui::theme::Palette,
+        spacing: crate::ui::theme::Spacing,
+    ) {
         // Find / Replace bar (floating overlay)
         if self.show_find {
             let ctx = ui.ctx().clone();
@@ -1389,16 +1423,10 @@ impl Editor {
             }
         }
 
-        let bg_color = egui::Color32::from_rgb(
-            config.theme.background[0],
-            config.theme.background[1],
-            config.theme.background[2],
-        );
-        let fg_color = egui::Color32::from_rgb(
-            config.theme.foreground[0],
-            config.theme.foreground[1],
-            config.theme.foreground[2],
-        );
+        let bg_color = palette.bg;
+        // Token colors readable on the editor background, once per frame.
+        let syntax = highlight::SyntaxColors::on(bg_color);
+        let fg_color = palette.text;
         let line_num_color = palette.text_muted;
         let line_num_color_active = palette.text;
         let (cur_row_for_gutter, _) = self.cursor.position();
@@ -3238,7 +3266,7 @@ impl Editor {
                                 0.0,
                                 egui::TextFormat {
                                     font_id: font_id.clone(),
-                                    color: tok.kind.color(),
+                                    color: syntax.get(tok.kind),
                                     ..Default::default()
                                 },
                             );
@@ -3457,6 +3485,7 @@ impl Editor {
                             find_highlight,
                             find_highlight_active,
                             palette,
+                            syntax,
                             sel_range,
                             active_block,
                             inline_blame: self.inline_blame_text(line_idx, config),
@@ -3653,7 +3682,7 @@ impl Editor {
                     let mut col = 0;
                     if !inlays.is_empty() {
                         append_with_inlays(
-                            &mut job, &tokens, &inlays, &font_id, char_width, &palette,
+                            &mut job, &tokens, &inlays, &font_id, char_width, &palette, &syntax,
                         );
                     }
                     for tok in tokens.iter().filter(|_| inlays.is_empty()) {
@@ -3679,7 +3708,7 @@ impl Editor {
                             0.0,
                             egui::TextFormat {
                                 font_id: font_id.clone(),
-                                color: tok.kind.color(),
+                                color: syntax.get(tok.kind),
                                 ..Default::default()
                             },
                         );
@@ -3998,11 +4027,7 @@ impl Editor {
                         extra_cursor_rows: self.extra_cursors.iter().map(|c| c.row).collect(),
                         line_height,
                         bg_color,
-                        accent_color: egui::Color32::from_rgb(
-                            config.theme.accent[0],
-                            config.theme.accent[1],
-                            config.theme.accent[2],
-                        ),
+                        accent_color: palette.accent,
                         lines: &self.minimap_lines,
                         fold_regions: &self.fold_regions,
                     };
@@ -4034,6 +4059,10 @@ impl Editor {
                             is_separator: bool,
                             jobs: Vec<egui::text::LayoutJob>,
                         }
+                        // The code is drawn in its box on the card (the
+                        // palette's field), not on the editor background.
+                        let prose = ProseColors::of(&palette);
+                        let code_syntax = highlight::SyntaxColors::on(prose.code_bg);
                         let rendered: Vec<RenderedSection> = sections
                             .iter()
                             .map(|sec| match sec {
@@ -4056,7 +4085,7 @@ impl Editor {
                                                         0.0,
                                                         egui::TextFormat {
                                                             font_id: egui::FontId::monospace(13.0),
-                                                            color: tok.kind.color(),
+                                                            color: code_syntax.get(tok.kind),
                                                             ..Default::default()
                                                         },
                                                     );
@@ -4068,9 +4097,8 @@ impl Editor {
                                                     0.0,
                                                     egui::TextFormat {
                                                         font_id: egui::FontId::monospace(13.0),
-                                                        color: egui::Color32::from_rgb(
-                                                            212, 212, 212,
-                                                        ),
+                                                        color: code_syntax
+                                                            .get(highlight::TokenKind::Normal),
                                                         ..Default::default()
                                                     },
                                                 );
@@ -4091,7 +4119,7 @@ impl Editor {
                                             if line.trim().is_empty() {
                                                 egui::text::LayoutJob::default()
                                             } else {
-                                                inline_markdown_job(line, 13.0)
+                                                inline_markdown_job(line, 13.0, prose)
                                             }
                                         })
                                         .collect();
@@ -4136,10 +4164,7 @@ impl Editor {
                             .show(ui.ctx(), |ui| {
                                 egui::Frame::new()
                                     .fill(palette.surface_raised)
-                                    .stroke(egui::Stroke::new(
-                                        1.0_f32,
-                                        egui::Color32::from_gray(75),
-                                    ))
+                                    .stroke(egui::Stroke::new(1.0_f32, palette.border_strong))
                                     .corner_radius(egui::CornerRadius::same(4))
                                     .inner_margin(egui::Margin::same(10))
                                     .show(ui, |ui| {
@@ -4147,7 +4172,7 @@ impl Editor {
                                         // The diagnostic under the pointer comes first:
                                         // a tooltip of its own would be under this card.
                                         if let Some(msg) = diag_in_card.as_deref() {
-                                            diagnostic_label(ui, msg, &diag_severity);
+                                            diagnostic_label(ui, msg, &diag_severity, &palette);
                                             ui.add_space(4.0);
                                             ui.separator();
                                             ui.add_space(4.0);
@@ -4172,15 +4197,13 @@ impl Editor {
                                                             ],
                                                             egui::Stroke::new(
                                                                 1.0_f32,
-                                                                egui::Color32::from_gray(60),
+                                                                palette.border,
                                                             ),
                                                         );
                                                         ui.add_space(6.0);
                                                     } else if sec.is_code {
                                                         egui::Frame::new()
-                                                            .fill(egui::Color32::from_rgb(
-                                                                20, 20, 20,
-                                                            ))
+                                                            .fill(prose.code_bg)
                                                             .corner_radius(
                                                                 egui::CornerRadius::same(3),
                                                             )
@@ -4271,7 +4294,12 @@ impl Editor {
                                     .inner_margin(egui::Margin::symmetric(10, 6))
                                     .show(ui, |ui| {
                                         ui.set_max_width(400.0);
-                                        diagnostic_label(ui, &diag_msg, &self.diag_hover_severity);
+                                        diagnostic_label(
+                                            ui,
+                                            &diag_msg,
+                                            &self.diag_hover_severity,
+                                            &palette,
+                                        );
                                     });
                             });
                     }
@@ -4309,7 +4337,7 @@ impl Editor {
                                         ui.label(
                                             egui::RichText::new(sig_text.as_str())
                                                 .font(egui::FontId::monospace(13.0))
-                                                .color(egui::Color32::from_rgb(200, 230, 255)),
+                                                .color(palette.text),
                                         );
                                     });
                             });
@@ -4476,8 +4504,9 @@ mod tests {
         let inlays = vec![inlay(4, 4, "Bonjour"), inlay(6, 6, "fin")];
         let mut job = egui::text::LayoutJob::default();
         let palette = crate::ui::theme::Palette::from_theme(&crate::config::Theme::default());
+        let syntax = highlight::SyntaxColors::on(palette.bg);
         let font = egui::FontId::monospace(14.0);
-        append_with_inlays(&mut job, &tokens, &inlays, &font, 8.0, &palette);
+        append_with_inlays(&mut job, &tokens, &inlays, &font, 8.0, &palette, &syntax);
         assert_eq!(job.text, "{t.a Bonjour }x fin ");
         let section = |text: &str| {
             job.sections
@@ -4497,7 +4526,7 @@ mod tests {
         // Hiding what they stand for, across tokens.
         let mut job = egui::text::LayoutJob::default();
         let inlays = vec![inlay(4, 1, "Bonjour"), inlay(6, 5, "fin")];
-        append_with_inlays(&mut job, &tokens, &inlays, &font, 8.0, &palette);
+        append_with_inlays(&mut job, &tokens, &inlays, &font, 8.0, &palette, &syntax);
         assert_eq!(job.text, "{ Bonjour } fin ");
     }
 
@@ -4837,6 +4866,8 @@ mod tests {
         breakpoints: std::collections::HashSet<usize>,
         lsp_hover: Option<String>,
         time: f64,
+        /// Drawn with this palette instead of the config theme's.
+        palette: Option<crate::ui::theme::Palette>,
     }
 
     impl Harness {
@@ -4848,6 +4879,7 @@ mod tests {
                 breakpoints: Default::default(),
                 lsp_hover: None,
                 time: 0.0,
+                palette: None,
             }
         }
 
@@ -4864,7 +4896,9 @@ mod tests {
                 focused: true,
                 ..Default::default()
             };
-            let palette = crate::ui::theme::Palette::from_theme(&self.config.theme);
+            let palette = self
+                .palette
+                .unwrap_or_else(|| crate::ui::theme::Palette::from_theme(&self.config.theme));
             let lsp = self.lsp_hover.take();
             let (config, plugins, bps) = (&self.config, &self.plugins, &self.breakpoints);
             self.ctx.run(raw, |ctx| {
@@ -5003,11 +5037,57 @@ mod tests {
             let p = Self::pos(ed, row, col);
             self.hover(ed, p, m);
         }
+
+        /// The pointer over `row`, `col`: what that frame painted.
+        fn hover_at_out(&mut self, ed: &mut Editor, row: usize, col: usize) -> egui::FullOutput {
+            let p = Self::pos(ed, row, col);
+            self.frame(ed, vec![Event::PointerMoved(p)], NONE)
+        }
     }
 
     /// Editor loaded with `content`, already focused by warm-up frames.
     fn setup(content: &str) -> (Harness, Editor) {
         setup_path(content, None)
+    }
+
+    /// The fills of the rectangles among `shapes`, and the colors of texts.
+    fn fills_and_text_colors(
+        shape: &egui::Shape,
+        fills: &mut Vec<egui::Color32>,
+        texts: &mut Vec<egui::Color32>,
+    ) {
+        match shape {
+            egui::Shape::Rect(r) => fills.push(r.fill),
+            egui::Shape::Text(t) => {
+                texts.extend(t.galley.job.sections.iter().map(|s| s.format.color))
+            }
+            egui::Shape::Vec(v) => v
+                .iter()
+                .for_each(|s| fills_and_text_colors(s, fills, texts)),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn the_editor_ignores_the_seed_colors_of_the_unicorns_theme() {
+        let mut h = Harness::new();
+        h.config.theme = crate::config::Theme {
+            name: crate::config::UNICORNS_THEME.into(),
+            background: [1, 2, 3],
+            foreground: [4, 5, 6],
+            accent: [7, 8, 9],
+        };
+        let mut ed = Editor::new();
+        ed.set_content("fn main() {}\n".to_string(), Some(PathBuf::from("main.rs")));
+        let out = h.frame(&mut ed, vec![], Modifiers::NONE);
+        let (mut fills, mut texts) = (Vec::new(), Vec::new());
+        for c in &out.shapes {
+            fills_and_text_colors(&c.shape, &mut fills, &mut texts);
+        }
+        let bg = crate::ui::theme::Palette::from_theme(&h.config.theme).bg;
+        assert!(fills.contains(&bg), "{fills:?}");
+        assert!(!fills.contains(&egui::Color32::from_rgb(1, 2, 3)));
+        assert!(!texts.contains(&egui::Color32::from_rgb(4, 5, 6)));
     }
 
     fn setup_path(content: &str, path: Option<PathBuf>) -> (Harness, Editor) {
@@ -5530,6 +5610,39 @@ mod tests {
         ed.buffer = Buffer::from_str("  //a\n// b");
         h.press(&mut ed, Key::Slash, CTRL);
         assert_eq!(text(&ed), "  a\nb");
+    }
+
+    /// Two editors side by side keep their widget ids apart: egui draws no
+    /// ID-clash warning over either pane, pointer over the minimap included.
+    #[test]
+    fn split_panes_draw_no_id_clash_warning() {
+        fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, out)),
+                _ => {}
+            }
+        }
+        let mut h = Harness::new();
+        h.ctx.options_mut(|o| o.warn_on_id_clash = true);
+        let body: String = (0..80).map(|i| format!("line {i}\n")).collect();
+        let (mut left, mut right) = (Editor::new(), Editor::new());
+        left.set_content(body.clone(), Some(PathBuf::from("a.rs")));
+        right.set_content(body, Some(PathBuf::from("b.rs")));
+        h.frame_split(&mut left, &mut right, vec![]);
+        for x in [390.0, 790.0] {
+            let out = h.frame_split(
+                &mut left,
+                &mut right,
+                vec![Event::PointerMoved(egui::pos2(x, 50.0))],
+            );
+            let mut found = Vec::new();
+            for c in &out.shapes {
+                texts(&c.shape, &mut found);
+            }
+            let clashes: Vec<_> = found.iter().filter(|t| t.contains(" use of ")).collect();
+            assert!(clashes.is_empty(), "pointer at x={x}: {clashes:?}");
+        }
     }
 
     /// The split view's active pane is the editor holding the keyboard focus:
@@ -7445,5 +7558,268 @@ end",
         h.frame(&mut ed, vec![], Modifiers::NONE);
         h.frame(&mut ed, vec![Event::Text("x".into())], Modifiers::NONE);
         assert!(ed.buffer.line(0).ends_with("}x"));
+    }
+
+    // ── Syntax colors on the light palette ─────────────────────────────────
+
+    /// Tokenizes `.fk` lines word by word, cycling through every token kind.
+    struct EveryKind;
+
+    impl crate::plugin::Plugin for EveryKind {
+        fn name(&self) -> &str {
+            "every-kind"
+        }
+        fn tokenize_line(&self, lang: &str, line: &str) -> Option<Vec<highlight::Token>> {
+            (lang == "fk").then(|| {
+                line.split_inclusive(' ')
+                    .zip(highlight::TokenKind::ALL.iter().cycle())
+                    .map(|(text, &kind)| highlight::Token {
+                        text: text.to_string(),
+                        kind,
+                    })
+                    .collect()
+            })
+        }
+    }
+
+    /// The colors of the painted texts that `keep` accepts.
+    fn text_colors(out: &egui::FullOutput, keep: impl Fn(&str) -> bool) -> Vec<egui::Color32> {
+        fn walk(shape: &egui::Shape, keep: &dyn Fn(&str) -> bool, out: &mut Vec<egui::Color32>) {
+            match shape {
+                egui::Shape::Text(t) if keep(t.galley.text()) => {
+                    out.extend(t.galley.job.sections.iter().map(|s| s.format.color))
+                }
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, keep, out)),
+                _ => {}
+            }
+        }
+        let mut colors = Vec::new();
+        for c in &out.shapes {
+            walk(&c.shape, &keep, &mut colors);
+        }
+        colors
+    }
+
+    /// The colors of the text painted for (parts of) `line`.
+    fn line_colors(out: &egui::FullOutput, line: &str) -> Vec<egui::Color32> {
+        text_colors(out, |t| !t.is_empty() && line.contains(t))
+    }
+
+    /// Paints `line` with the light Unicorns palette (wrapped or not) and
+    /// checks every token of it reads (4.5:1) on the editor background.
+    fn assert_line_reads_on_light(line: &str, wrap: bool) {
+        let palette =
+            crate::ui::theme::Palette::from_ui(unicorns_ui::Palette::family(egui::Theme::Light));
+        let mut h = Harness::new();
+        h.palette = Some(palette);
+        h.config.editor.word_wrap = wrap;
+        h.plugins.register(Box::new(EveryKind));
+        let mut ed = Editor::new();
+        ed.set_content(line.to_string(), Some(PathBuf::from("x.fk")));
+        h.idle(&mut ed);
+        let out = h.idle(&mut ed);
+        assert_eq!(ed.wrap.active(), wrap);
+        let colors = line_colors(&out, line);
+        assert!(
+            colors.len() >= highlight::TokenKind::ALL.len(),
+            "every kind is painted: {colors:?}"
+        );
+        for c in colors {
+            let ratio = unicorns_ui::color::contrast(c, palette.bg);
+            assert!(ratio >= 4.5, "{c:?} on {:?}: {ratio:.2}", palette.bg);
+        }
+    }
+
+    #[test]
+    fn a_line_reads_on_the_light_palette() {
+        assert_line_reads_on_light(&"word ".repeat(highlight::TokenKind::ALL.len()), false);
+    }
+
+    #[test]
+    fn a_wrapped_line_reads_on_the_light_palette() {
+        assert_line_reads_on_light(&"word ".repeat(80), true);
+    }
+
+    /// For each painted text `keep` accepts: the fill of the last opaque
+    /// rectangle painted under it before it, and its colors.
+    fn texts_on_backdrops(
+        out: &egui::FullOutput,
+        keep: impl Fn(&str) -> bool,
+    ) -> Vec<(egui::Color32, Vec<egui::Color32>)> {
+        fn flatten<'a>(shape: &'a egui::Shape, out: &mut Vec<&'a egui::Shape>) {
+            match shape {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| flatten(s, out)),
+                s => out.push(s),
+            }
+        }
+        let mut shapes = Vec::new();
+        for c in &out.shapes {
+            flatten(&c.shape, &mut shapes);
+        }
+        let mut found = Vec::new();
+        for (i, shape) in shapes.iter().enumerate() {
+            let egui::Shape::Text(t) = shape else {
+                continue;
+            };
+            if !keep(t.galley.text()) {
+                continue;
+            }
+            let area = egui::Rect::from_min_size(t.pos, t.galley.size());
+            let backdrop = shapes[..i].iter().rev().find_map(|s| match s {
+                egui::Shape::Rect(r) if r.fill.a() == 255 && r.rect.contains_rect(area) => {
+                    Some(r.fill)
+                }
+                _ => None,
+            });
+            let colors = t
+                .galley
+                .job
+                .sections
+                .iter()
+                .map(|s| s.format.color)
+                .collect();
+            found.push((backdrop.expect("an opaque fill under the text"), colors));
+        }
+        found
+    }
+
+    #[test]
+    fn hover_code_reads_on_what_is_drawn_behind_it_on_the_light_palette() {
+        let palette =
+            crate::ui::theme::Palette::from_ui(unicorns_ui::Palette::family(egui::Theme::Light));
+        let (mut h, mut ed) = setup("word");
+        h.palette = Some(palette);
+        h.hover_at(&mut ed, 0, 1, NONE);
+        assert_eq!(ed.hovered_word(), Some("word"));
+        ed.hover_signature = Some("```\nfn word_sig()\n```".into());
+        // An area is sized, unseen, the first frame it shows, then fades in.
+        for _ in 0..30 {
+            h.hover_at(&mut ed, 0, 1, NONE);
+        }
+        let out = h.hover_at_out(&mut ed, 0, 1);
+        let shown = texts_on_backdrops(&out, |t| t == "fn word_sig()");
+        assert!(!shown.is_empty(), "the hover card shows the code");
+        for (bg, colors) in shown {
+            for c in colors {
+                let ratio = unicorns_ui::color::contrast(c, bg);
+                assert!(ratio >= 4.5, "{c:?} on {bg:?}: {ratio:.2}");
+            }
+        }
+    }
+
+    /// For each section of the painted texts `keep` accepts: its text, its
+    /// color and what is drawn behind it (its own background, else the last
+    /// opaque rectangle under the text).
+    fn sections_on_backdrops(
+        out: &egui::FullOutput,
+        keep: impl Fn(&str) -> bool,
+    ) -> Vec<(String, egui::Color32, egui::Color32)> {
+        fn flatten<'a>(shape: &'a egui::Shape, out: &mut Vec<&'a egui::Shape>) {
+            match shape {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| flatten(s, out)),
+                s => out.push(s),
+            }
+        }
+        let mut shapes = Vec::new();
+        for c in &out.shapes {
+            flatten(&c.shape, &mut shapes);
+        }
+        let mut found = Vec::new();
+        for (i, shape) in shapes.iter().enumerate() {
+            let egui::Shape::Text(t) = shape else {
+                continue;
+            };
+            if !keep(t.galley.text()) {
+                continue;
+            }
+            let area = egui::Rect::from_min_size(t.pos, t.galley.size());
+            let backdrop = shapes[..i]
+                .iter()
+                .rev()
+                .find_map(|s| match s {
+                    egui::Shape::Rect(r) if r.fill.a() == 255 && r.rect.contains_rect(area) => {
+                        Some(r.fill)
+                    }
+                    _ => None,
+                })
+                .expect("an opaque fill under the text");
+            for s in &t.galley.job.sections {
+                let text = t.galley.job.text[s.byte_range.clone()].to_string();
+                let behind = if s.format.background.a() == 255 {
+                    s.format.background
+                } else {
+                    backdrop
+                };
+                found.push((text, s.format.color, behind));
+            }
+        }
+        found
+    }
+
+    fn assert_sections_read(shown: &[(String, egui::Color32, egui::Color32)]) {
+        for (text, c, bg) in shown {
+            if text.trim().is_empty() {
+                continue;
+            }
+            let ratio = unicorns_ui::color::contrast(*c, *bg);
+            assert!(ratio >= 4.5, "{text:?}: {c:?} on {bg:?}: {ratio:.2}");
+        }
+    }
+
+    fn light_palette() -> crate::ui::theme::Palette {
+        crate::ui::theme::Palette::from_ui(unicorns_ui::Palette::family(egui::Theme::Light))
+    }
+
+    #[test]
+    fn the_hover_card_follows_the_light_palette() {
+        let palette = light_palette();
+        let (mut h, mut ed) = setup("word");
+        h.palette = Some(palette);
+        h.hover_at(&mut ed, 0, 1, NONE);
+        ed.hover_signature =
+            Some("```\nfn word_sig()\n```\nSome **docs** with `code` and *more*.".into());
+        for _ in 0..30 {
+            h.hover_at(&mut ed, 0, 1, NONE);
+        }
+        let out = h.hover_at_out(&mut ed, 0, 1);
+        // The code box is the palette's field, not a near-black box.
+        let code = texts_on_backdrops(&out, |t| t == "fn word_sig()");
+        assert_eq!(code.first().map(|c| c.0), Some(palette.ui.field));
+        let prose = sections_on_backdrops(&out, |t| t.starts_with("Some "));
+        let texts: Vec<_> = prose.iter().map(|p| p.0.trim()).collect();
+        for part in ["Some", "docs", "code", "more"] {
+            assert!(texts.contains(&part), "{part} painted: {texts:?}");
+        }
+        assert_sections_read(&prose);
+    }
+
+    #[test]
+    fn diagnostic_and_signature_tooltips_read_on_the_light_palette() {
+        let palette = light_palette();
+        let (mut h, mut ed) = setup("word and more");
+        h.palette = Some(palette);
+        ed.diagnostics.push(crate::lsp::client::Diagnostic {
+            message: "an error".into(),
+            line: 0,
+            col: 0,
+            end_col: 4,
+            severity: crate::lsp::client::DiagSeverity::Error,
+        });
+        for _ in 0..30 {
+            h.hover_at(&mut ed, 0, 1, NONE);
+        }
+        let out = h.hover_at_out(&mut ed, 0, 1);
+        let diag = sections_on_backdrops(&out, |t| t == "an error" || t.ends_with("Error"));
+        assert_eq!(diag.len(), 2, "the badge and the message: {diag:?}");
+        assert_sections_read(&diag);
+
+        let (mut h, mut ed) = setup("call(");
+        h.palette = Some(palette);
+        ed.signature_help_text = Some("fn call(a: i32)".into());
+        h.idle(&mut ed);
+        let out = h.idle(&mut ed);
+        let sig = sections_on_backdrops(&out, |t| t == "fn call(a: i32)");
+        assert!(!sig.is_empty(), "the signature is painted");
+        assert_sections_read(&sig);
     }
 }

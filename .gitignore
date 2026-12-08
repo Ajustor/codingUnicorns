@@ -4,3 +4,6 @@
 !.claude/skills/
 /relay/notion-reports/node_modules
 /relay/notion-reports/.wrangler
+
+# Brainstorming mockups
+.superpowers/
