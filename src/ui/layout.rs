@@ -1842,7 +1842,7 @@ mod tests {
             "📁 Load from local folder",
             "📦 INSTALL FROM ZIP",
             "⚙ BUILD FROM SOURCES",
-            "📦 INSTALL GROUP FROM GIT",
+            "📦 GROUP FROM GIT",
             "CREATE EXTENSION",
         ] {
             sidebar.click(section, &mut show);

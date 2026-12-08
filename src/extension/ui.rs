@@ -858,8 +858,10 @@ impl ExtensionsPanel {
                 );
                 ui.add_space(4.0);
 
+                // On its own line, the field keeps room beside the button with
+                // a wide system font (DejaVu Sans, on Linux).
+                ui.label("Workspace:");
                 ui.horizontal(|ui| {
-                    ui.label("Workspace:");
                     // Button first, right to left, so the field fills exactly what
                     // is left: a row wider than the sidebar widens it every frame.
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -878,7 +880,9 @@ impl ExtensionsPanel {
                 ui.add_space(4.0);
 
                 let is_building = self.workspace_job.is_some();
-                ui.horizontal(|ui| {
+                // Wrapped: in a wide font, "Clear log" goes to the next line
+                // rather than widening the sidebar.
+                ui.horizontal_wrapped(|ui| {
                     let can_build = !is_building && !self.workspace_path.is_empty();
                     if ui
                         .add_enabled(
@@ -910,8 +914,8 @@ impl ExtensionsPanel {
 
             ui.add_space(8.0);
 
-            // ── INSTALL GROUP FROM GIT ────────────────────────────────────────
-            ui.collapsing("📦 INSTALL GROUP FROM GIT", |ui| {
+            // ── GROUP FROM GIT ────────────────────────────────────────
+            ui.collapsing("📦 GROUP FROM GIT", |ui| {
                 ui.set_max_width(ui.available_width());
                 ui.label(
                     egui::RichText::new(
@@ -1508,7 +1512,7 @@ mod tests {
             "📁 Load from local folder",
             "📦 INSTALL FROM ZIP",
             "⚙ BUILD FROM SOURCES",
-            "📦 INSTALL GROUP FROM GIT",
+            "📦 GROUP FROM GIT",
             "CREATE EXTENSION",
         ] {
             open(&ctx, p.side, header, &mut draw);
