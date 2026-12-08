@@ -8,14 +8,40 @@ de mise à jour de l'application : les deux fichiers évoluent ensemble.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les
 numéros de version suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
-## [Non publié]
+## [0.31.0] - 2026-12-08
+
+### Modifié
+
+- Un nouveau look, commun aux applications Unicorns : la fenêtre n'a plus de
+  cadre système et dessine sa propre barre de titre, avec l'icône de
+  l'application, les menus, le projet et sa branche ; elle se redimensionne par
+  n'importe quel bord ou coin.
+- Unicorns est le thème par défaut, et les thèmes faits avec l'ancien thème par
+  défaut passent à lui une fois. Toutes les couleurs de l'IDE viennent de la
+  palette du thème.
+- Les couleurs de syntaxe restent lisibles sur tous les fonds, thèmes clairs
+  compris, tout comme les panneaux, le terminal, la minimap, les infobulles et
+  la complétion.
+- Les onglets de l'éditeur, la barre d'état et les paramètres (préréglages de
+  thème avec recherche, interrupteurs de famille, boutons des dialogues)
+  prennent le nouveau look.
 
 ### Ajouté
 
+- Tirer la barre entre les deux volets de la vue scindée les redimensionne ; un
+  double-clic la remet au milieu.
 - Installation sous Linux depuis le terminal :
   `curl -fsSL https://ajustor.github.io/codingUnicorns/install-linux.sh | bash`
   télécharge l'AppImage (vérifiée par son SHA-256), l'ajoute au menu des
   applications et met la commande `cu` dans le `PATH`.
+
+### Corrigé
+
+- La vue scindée n'affiche plus d'avertissements egui sur des widgets qui
+  partagent un identifiant.
+- Le panneau Extensions tient dans la barre latérale avec une police système
+  large (Linux) : la section « INSTALL GROUP FROM GIT » devient « GROUP FROM
+  GIT ».
 
 ## [0.30.2] - 2026-12-04
 

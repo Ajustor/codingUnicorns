@@ -8,14 +8,34 @@ translation, [`CHANGELOG.fr.md`](CHANGELOG.fr.md), is kept in step with it.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.31.0] - 2026-12-08
+
+### Changed
+
+- A new look, shared by the Unicorns apps: the window has no system frame and
+  draws its own title bar, with the app's icon, the menus, the project and its
+  branch; it is resized from any edge or corner.
+- Unicorns is the default theme, and themes made with the old default switch to
+  it once. Every color of the IDE comes from the theme's palette.
+- Syntax colors stay readable on every background, light themes included, and
+  so do the panels, the terminal, the minimap, tooltips and completion.
+- Editor tabs, the status bar and the settings (theme presets with search,
+  family switches, dialog buttons) take the new look.
 
 ### Added
 
+- Drag the bar between the two panes of the split view to resize them;
+  double-click it to split in half again.
 - Linux install from the terminal:
   `curl -fsSL https://ajustor.github.io/codingUnicorns/install-linux.sh | bash`
   downloads the AppImage (checked against its SHA-256), adds it to the
   applications menu and puts the `cu` command on the `PATH`.
+
+### Fixed
+
+- The split view no longer shows egui warnings about widgets sharing an id.
+- The Extensions panel fits the sidebar with a wide system font (Linux): the
+  "INSTALL GROUP FROM GIT" section is now "GROUP FROM GIT".
 
 ## [0.30.2] - 2026-12-04
 
