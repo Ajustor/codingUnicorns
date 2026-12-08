@@ -8,6 +8,13 @@ translation, [`CHANGELOG.fr.md`](CHANGELOG.fr.md), is kept in step with it.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.31.1] - 2026-12-08
+
+### Changed
+
+- Tabs are easier to tell apart: each inactive tab has a light background,
+  and the active tab a bar in the accent color along its top.
+
 ## [0.31.0] - 2026-12-08
 
 ### Changed

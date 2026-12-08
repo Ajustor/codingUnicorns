@@ -8,6 +8,13 @@ de mise à jour de l'application : les deux fichiers évoluent ensemble.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les
 numéros de version suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [0.31.1] - 2026-12-08
+
+### Modifié
+
+- Les onglets se repèrent mieux : chaque onglet inactif a un léger fond, et
+  l'onglet actif une barre de la couleur d'accent en haut.
+
 ## [0.31.0] - 2026-12-08
 
 ### Modifié
