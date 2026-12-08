@@ -982,8 +982,8 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                 // ── Split mode: left pane (full) + right pane (simplified) ──
                 let available = ui.available_rect_before_wrap();
                 let split_ratio = app.split_ratio;
-                let left_width = (available.width() * split_ratio - 1.0).max(80.0);
-                let right_width = (available.width() - left_width - 2.0).max(80.0);
+                let left_width = (available.width() * split_ratio - 1.0).max(MIN_PANE_W);
+                let right_width = (available.width() - left_width - 2.0).max(MIN_PANE_W);
 
                 // Left pane rect
                 let left_rect = egui::Rect::from_min_size(
@@ -1208,6 +1208,24 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                             app.spacing,
                         );
                     }
+                }
+                // The bar between the panes: dragged, it resizes them; double
+                // clicked, it splits in half. Registered after the panes so it
+                // wins the pointer over their edges.
+                let bar = ui.interact(
+                    sep_rect.expand2(egui::vec2(3.0, 0.0)),
+                    ui.id().with("split_bar"),
+                    egui::Sense::click_and_drag(),
+                );
+                if bar.hovered() || bar.dragged() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                    ui.painter().rect_filled(sep_rect, 0.0, app.palette.accent);
+                }
+                if bar.double_clicked() {
+                    app.split_ratio = 0.5;
+                } else if bar.dragged() {
+                    app.split_ratio =
+                        dragged_split_ratio(app.split_ratio, bar.drag_delta().x, available.width());
                 }
                 // The active pane is the one being typed in: clicks land on the
                 // editors, so the panes' own click sensors rarely see them.
@@ -1526,9 +1544,37 @@ fn find_free_path(parent: &std::path::Path, base: &str, _is_dir: bool) -> std::p
     parent.join(base) // fallback
 }
 
+/// The narrowest a pane of the split view gets.
+const MIN_PANE_W: f32 = 80.0;
+
+/// The split view's ratio once its bar is dragged by `dx` across a width of
+/// `width`: both panes stay at least [`MIN_PANE_W`] wide.
+fn dragged_split_ratio(ratio: f32, dx: f32, width: f32) -> f32 {
+    if width < 2.0 * MIN_PANE_W {
+        return 0.5;
+    }
+    let min = MIN_PANE_W / width;
+    (ratio + dx / width).clamp(min, 1.0 - min)
+}
+
 #[cfg(test)]
 mod tests {
     use egui::{Event, Pos2, Rect};
+
+    #[test]
+    fn dragging_the_split_bar_moves_the_ratio_by_the_drag_share() {
+        let r = super::dragged_split_ratio(0.5, 100.0, 1000.0);
+        assert!((r - 0.6).abs() < 1e-6, "{r}");
+    }
+
+    #[test]
+    fn the_split_ratio_keeps_both_panes_at_least_minimum_wide() {
+        let min = super::MIN_PANE_W / 1000.0;
+        assert!((super::dragged_split_ratio(0.5, -900.0, 1000.0) - min).abs() < 1e-6);
+        assert!((super::dragged_split_ratio(0.5, 900.0, 1000.0) - (1.0 - min)).abs() < 1e-6);
+        // A window narrower than two panes splits in half.
+        assert_eq!(super::dragged_split_ratio(0.3, 10.0, 100.0), 0.5);
+    }
 
     /// The seed colors are the theme's input: everything else draws with
     /// the palette (the Unicorns theme ignores them).
