@@ -605,6 +605,9 @@ pub struct Editor {
     minimap_lines_version: i32,
     /// The word that was highlighted (to avoid recomputing when cursor moves within same word).
     word_occurrences_word: String,
+    /// Salt of this editor's widget ids: two editors shown side by side
+    /// (the split view) never share one.
+    ui_salt: u64,
 }
 
 impl Editor {
@@ -623,7 +626,9 @@ impl Editor {
     }
 
     pub fn new() -> Self {
+        static NEXT_SALT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         Self {
+            ui_salt: NEXT_SALT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             buffer: Buffer::new(),
             cursor: Cursor::new(),
             extra_cursors: vec![],
@@ -1165,6 +1170,31 @@ impl Editor {
     // services + the theme palette/spacing into one draw call.
     #[allow(clippy::too_many_arguments)]
     pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        config: &crate::config::Config,
+        plugin_manager: &crate::plugin::manager::PluginManager,
+        lsp_hover: Option<String>,
+        breakpoint_lines: &std::collections::HashSet<usize>,
+        palette: crate::ui::theme::Palette,
+        spacing: crate::ui::theme::Spacing,
+    ) {
+        ui.push_id(self.ui_salt, |ui| {
+            self.show_scoped(
+                ui,
+                config,
+                plugin_manager,
+                lsp_hover,
+                breakpoint_lines,
+                palette,
+                spacing,
+            )
+        });
+    }
+
+    /// [`Self::show`] inside this editor's own id scope.
+    #[allow(clippy::too_many_arguments)]
+    fn show_scoped(
         &mut self,
         ui: &mut egui::Ui,
         config: &crate::config::Config,
@@ -5580,6 +5610,39 @@ mod tests {
         ed.buffer = Buffer::from_str("  //a\n// b");
         h.press(&mut ed, Key::Slash, CTRL);
         assert_eq!(text(&ed), "  a\nb");
+    }
+
+    /// Two editors side by side keep their widget ids apart: egui draws no
+    /// ID-clash warning over either pane, pointer over the minimap included.
+    #[test]
+    fn split_panes_draw_no_id_clash_warning() {
+        fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, out)),
+                _ => {}
+            }
+        }
+        let mut h = Harness::new();
+        h.ctx.options_mut(|o| o.warn_on_id_clash = true);
+        let body: String = (0..80).map(|i| format!("line {i}\n")).collect();
+        let (mut left, mut right) = (Editor::new(), Editor::new());
+        left.set_content(body.clone(), Some(PathBuf::from("a.rs")));
+        right.set_content(body, Some(PathBuf::from("b.rs")));
+        h.frame_split(&mut left, &mut right, vec![]);
+        for x in [390.0, 790.0] {
+            let out = h.frame_split(
+                &mut left,
+                &mut right,
+                vec![Event::PointerMoved(egui::pos2(x, 50.0))],
+            );
+            let mut found = Vec::new();
+            for c in &out.shapes {
+                texts(&c.shape, &mut found);
+            }
+            let clashes: Vec<_> = found.iter().filter(|t| t.contains(" use of ")).collect();
+            assert!(clashes.is_empty(), "pointer at x={x}: {clashes:?}");
+        }
     }
 
     /// The split view's active pane is the editor holding the keyboard focus:
