@@ -8,6 +8,22 @@ translation, [`CHANGELOG.fr.md`](CHANGELOG.fr.md), is kept in step with it.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.34.0] - 2026-12-10
+
+### Added
+
+- CSV and TSV files can be edited in their table: double-click a cell (or
+  pick it and press Enter, or just type) to change it; Enter keeps the
+  change, Tab moves to the next cell, Escape drops it. The arrows move from
+  cell to cell, Delete empties one. + Row adds a row, and a row's menu
+  inserts one below it or deletes it. Each change goes into the file's text
+  and is undone with Ctrl+Z; Ctrl+S saves from the table.
+
+### Changed
+
+- The CSV preview replaces the file's text instead of sitting beside it;
+  Ctrl+Shift+V switches back to the text.
+
 ## [0.33.1] - 2026-12-10
 
 ### Fixed

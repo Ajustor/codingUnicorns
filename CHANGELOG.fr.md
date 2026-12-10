@@ -8,6 +8,24 @@ de mise à jour de l'application : les deux fichiers évoluent ensemble.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les
 numéros de version suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [0.34.0] - 2026-12-10
+
+### Ajouté
+
+- Les fichiers CSV et TSV s'éditent dans leur tableau : double-cliquez sur
+  une cellule (ou sélectionnez-la et appuyez sur Entrée, ou tapez
+  directement) pour la modifier ; Entrée garde la modification, Tab passe à
+  la cellule suivante, Échap l'abandonne. Les flèches vont de cellule en
+  cellule, Suppr en vide une. + Row ajoute une ligne, et le menu d'une ligne
+  en insère une en dessous ou la supprime. Chaque modification va dans le
+  texte du fichier et s'annule avec Ctrl+Z ; Ctrl+S enregistre depuis le
+  tableau.
+
+### Modifié
+
+- L'aperçu CSV remplace le texte du fichier au lieu de s'afficher à côté ;
+  Ctrl+Maj+V revient au texte.
+
 ## [0.33.1] - 2026-12-10
 
 ### Corrigé
