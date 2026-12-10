@@ -1,7 +1,7 @@
-//! CSV / TSV preview: the file parsed (RFC 4180 quoting, the delimiter
-//! sniffed) and shown as a table next to its source, as the Markdown preview
-//! is. Columns sort and resize, rows filter, and a click on a cell puts the
-//! editor's cursor on that cell in the source.
+//! CSV / TSV table view: the file parsed (RFC 4180 quoting, the delimiter
+//! sniffed) and shown as a table in place of its text. Columns sort and
+//! resize, rows filter; cells are edited in place, rows inserted and
+//! deleted, each change written into the source text (one undo step each).
 
 use std::path::Path;
 
@@ -20,11 +20,37 @@ pub struct Pos {
     pub col: usize,
 }
 
-/// One record: its fields, unquoted, and where each starts.
+/// One record: its fields, unquoted, and where each starts and ends in the
+/// source (quotes included).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Record {
     pub fields: Vec<String>,
     pub starts: Vec<Pos>,
+    pub ends: Vec<Pos>,
+}
+
+/// A change to the source text: the text between `start` and `end`
+/// replaced by `text`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextEdit {
+    pub start: Pos,
+    pub end: Pos,
+    pub text: String,
+}
+
+/// `value` as a field of a file split on `delimiter`: quoted (its quotes
+/// doubled) when it holds the delimiter, a quote, a line break, or spaces at
+/// its ends.
+pub fn quote(value: &str, delimiter: char) -> String {
+    let needs = value.contains(delimiter)
+        || value.contains(['"', '\n', '\r'])
+        || value.starts_with(' ')
+        || value.ends_with(' ');
+    if needs {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_string()
+    }
 }
 
 /// The delimiters tried when sniffing, most common first.
@@ -77,9 +103,12 @@ pub fn parse(text: &str, delimiter: char) -> Vec<Record> {
     let mut in_quotes = false;
     let mut chars = text.chars().peekable();
     let mut at_field_start = true;
-    let end_field = |record: &mut Record, field: &mut String, start: Pos| {
+    // The last character was a `\r` of a `\r\n`, outside quotes.
+    let mut after_cr = false;
+    let end_field = |record: &mut Record, field: &mut String, start: Pos, end: Pos| {
         record.fields.push(std::mem::take(field));
         record.starts.push(start);
+        record.ends.push(end);
     };
     while let Some(c) = chars.next() {
         if in_quotes {
@@ -116,15 +145,23 @@ pub fn parse(text: &str, delimiter: char) -> Vec<Record> {
                 continue;
             }
         }
+        let cr = std::mem::take(&mut after_cr);
         match c {
             c if c == delimiter => {
-                end_field(&mut record, &mut field, start);
+                end_field(&mut record, &mut field, start, Pos { line, col });
                 at_field_start = true;
                 col += 1;
             }
-            '\r' if chars.peek() == Some(&'\n') => col += 1,
+            '\r' if chars.peek() == Some(&'\n') => {
+                after_cr = true;
+                col += 1;
+            }
             '\n' => {
-                end_field(&mut record, &mut field, start);
+                let end = Pos {
+                    line,
+                    col: col - usize::from(cr),
+                };
+                end_field(&mut record, &mut field, start, end);
                 records.push(std::mem::take(&mut record));
                 at_field_start = true;
                 line += 1;
@@ -142,7 +179,7 @@ pub fn parse(text: &str, delimiter: char) -> Vec<Record> {
             // A trailing delimiter: one more, empty, field.
             start = Pos { line, col };
         }
-        end_field(&mut record, &mut field, start);
+        end_field(&mut record, &mut field, start, Pos { line, col });
         records.push(record);
     }
     records
@@ -271,6 +308,31 @@ pub struct CsvView {
     order_of: Option<(Source, bool, Option<Sort>, String)>,
     numeric: Vec<bool>,
     widths: Vec<f32>,
+    /// The cell picked last (record index, column): Enter edits it, the
+    /// arrows move it.
+    selected: Option<(usize, usize)>,
+    /// The cell being edited and its text so far.
+    editing: Option<Editing>,
+    /// The arrows moved the picked cell: scroll its row into view.
+    reveal: bool,
+}
+
+/// A cell being edited.
+struct Editing {
+    record: usize,
+    col: usize,
+    text: String,
+    /// Its field has had the focus (a later loss of it commits).
+    focused: bool,
+}
+
+/// What the table asks of the editor holding its source.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CsvAction {
+    /// A cell was picked: put the source's cursor there.
+    Jump(Pos),
+    /// Change the source.
+    Edit(TextEdit),
 }
 
 impl Default for CsvView {
@@ -287,6 +349,9 @@ impl Default for CsvView {
             order_of: None,
             numeric: Vec::new(),
             widths: Vec::new(),
+            selected: None,
+            editing: None,
+            reveal: false,
         }
     }
 }
@@ -314,6 +379,8 @@ impl CsvView {
             self.sort = None;
             self.filter.clear();
             self.header = true;
+            self.selected = None;
+            self.editing = None;
         }
         let text = text();
         self.delimiter = sniff_delimiter(Some(path), &text);
@@ -326,6 +393,82 @@ impl CsvView {
             .unwrap_or(0);
         self.parsed = Some(source);
         self.order_of = None;
+    }
+
+    /// The change setting the cell `col` of record `record` to `value`; none
+    /// when it already holds it. A record short of that column gets the
+    /// missing fields.
+    pub fn cell_edit(&self, record: usize, col: usize, value: &str) -> Option<TextEdit> {
+        let r = self.records.get(record)?;
+        if r.fields.get(col).map(String::as_str) == Some(value) {
+            return None;
+        }
+        let d = self.delimiter;
+        Some(match (r.starts.get(col), r.ends.get(col)) {
+            (Some(&start), Some(&end)) => TextEdit {
+                start,
+                end,
+                text: quote(value, d),
+            },
+            _ => {
+                let end = *r.ends.last()?;
+                let missing = col + 1 - r.fields.len();
+                TextEdit {
+                    start: end,
+                    end,
+                    text: format!("{}{}", d.to_string().repeat(missing), quote(value, d)),
+                }
+            }
+        })
+    }
+
+    /// An empty record as text: the delimiters between its fields.
+    fn empty_record(&self) -> String {
+        self.delimiter
+            .to_string()
+            .repeat(self.columns.saturating_sub(1))
+    }
+
+    /// The change adding an empty record after record `record`, or at the
+    /// end of the file for `None`.
+    pub fn insert_row_edit(&self, record: Option<usize>) -> TextEdit {
+        let after = record
+            .and_then(|i| self.records.get(i))
+            .or(self.records.last())
+            .and_then(|r| r.ends.last().copied());
+        match after {
+            Some(end) => TextEdit {
+                start: end,
+                end,
+                text: format!("\n{}", self.empty_record()),
+            },
+            None => {
+                let start = Pos { line: 0, col: 0 };
+                TextEdit {
+                    start,
+                    end: start,
+                    text: self.empty_record(),
+                }
+            }
+        }
+    }
+
+    /// The change removing record `record` and its line end.
+    pub fn delete_row_edit(&self, record: usize) -> Option<TextEdit> {
+        let r = self.records.get(record)?;
+        let (first, last) = (*r.starts.first()?, *r.ends.last()?);
+        let (start, end) = match (self.records.get(record + 1), record.checked_sub(1)) {
+            // Up to the next record's start: the line end goes too.
+            (Some(next), _) => (first, *next.starts.first()?),
+            // The last one: from the end of the one before.
+            (None, Some(prev)) => (*self.records[prev].ends.last()?, last),
+            (None, None) => (first, last),
+        };
+        Some(TextEdit {
+            start,
+            end,
+            text: String::new(),
+        })
     }
 
     /// The header record, if the first one is used as such, and the rest.
@@ -369,15 +512,125 @@ impl CsvView {
         self.order_of = Some(key);
     }
 
-    /// Draws the toolbar and the table. Returns where the clicked cell
-    /// starts in the source, if one was clicked.
-    pub fn show(&mut self, ui: &mut egui::Ui, palette: &crate::ui::theme::Palette) -> Option<Pos> {
+    /// The record index of body row `i` (the header, if any, is record 0).
+    fn record_of(&self, i: usize) -> usize {
+        i + usize::from(self.header && !self.records.is_empty())
+    }
+
+    /// Starts editing cell `col` of record `record` with `text`.
+    fn begin_edit(&mut self, record: usize, col: usize, text: Option<String>) {
+        let text = text.unwrap_or_else(|| {
+            self.records
+                .get(record)
+                .and_then(|r| r.fields.get(col))
+                .cloned()
+                .unwrap_or_default()
+        });
+        self.selected = Some((record, col));
+        self.editing = Some(Editing {
+            record,
+            col,
+            text,
+            focused: false,
+        });
+    }
+
+    /// The keys of a picked cell, when nothing has the keyboard: arrows
+    /// move it, Enter / F2 edit it, typing replaces it, Delete empties it,
+    /// Escape lets it go.
+    fn cell_keys(&mut self, ui: &egui::Ui, actions: &mut Vec<CsvAction>) {
+        let Some((record, col)) = self.selected else {
+            return;
+        };
+        if self.editing.is_some() || ui.memory(|m| m.focused().is_some()) {
+            return;
+        }
+        let mut typed = None;
+        let mut keys = Vec::new();
+        ui.input_mut(|i| {
+            i.events.retain(|e| match e {
+                egui::Event::Text(t) if !i.modifiers.command => {
+                    typed.get_or_insert_with(String::new).push_str(t);
+                    false
+                }
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if modifiers.is_none()
+                    && matches!(
+                        key,
+                        egui::Key::ArrowUp
+                            | egui::Key::ArrowDown
+                            | egui::Key::ArrowLeft
+                            | egui::Key::ArrowRight
+                            | egui::Key::Enter
+                            | egui::Key::F2
+                            | egui::Key::Delete
+                            | egui::Key::Escape
+                    ) =>
+                {
+                    keys.push(*key);
+                    false
+                }
+                _ => true,
+            })
+        });
+        if let Some(text) = typed {
+            self.begin_edit(record, col, Some(text));
+            return;
+        }
+        let row = self.order.iter().position(|&i| self.record_of(i) == record);
+        for key in keys {
+            self.reveal |= matches!(key, egui::Key::ArrowUp | egui::Key::ArrowDown);
+            let (record, col) = self.selected.unwrap_or((record, col));
+            let step = |row: Option<usize>, up: bool| -> Option<usize> {
+                let row = row?;
+                let next = if up { row.checked_sub(1)? } else { row + 1 };
+                self.order.get(next).map(|&i| self.record_of(i))
+            };
+            match key {
+                egui::Key::ArrowUp => {
+                    if let Some(r) = step(row, true) {
+                        self.selected = Some((r, col));
+                    }
+                }
+                egui::Key::ArrowDown => {
+                    if let Some(r) = step(row, false) {
+                        self.selected = Some((r, col));
+                    }
+                }
+                egui::Key::ArrowLeft => self.selected = Some((record, col.saturating_sub(1))),
+                egui::Key::ArrowRight => {
+                    let last = self.columns.saturating_sub(1);
+                    self.selected = Some((record, (col + 1).min(last)));
+                }
+                egui::Key::Enter | egui::Key::F2 => self.begin_edit(record, col, None),
+                egui::Key::Delete => {
+                    actions.extend(self.cell_edit(record, col, "").map(CsvAction::Edit))
+                }
+                egui::Key::Escape => self.selected = None,
+                _ => {}
+            }
+        }
+    }
+
+    /// Draws the toolbar and the table; returns what it asks of the source:
+    /// the cursor on a picked cell, the changes made to it.
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &crate::ui::theme::Palette,
+    ) -> Vec<CsvAction> {
         use egui::{Align, Layout, RichText};
         use egui_extras::{Column, TableBuilder};
 
+        let mut actions = Vec::new();
         let char_width =
             ui.fonts_mut(|f| f.glyph_width(&egui::TextStyle::Body.resolve(ui.style()), 'm'));
         self.refresh_order(char_width);
+        self.cell_keys(ui, &mut actions);
 
         egui::Frame::new()
             .inner_margin(egui::Margin::symmetric(8, 6))
@@ -385,6 +638,13 @@ impl CsvView {
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut self.header, "Header row")
                         .on_hover_text("Use the first row as the column names");
+                    if ui
+                        .button(format!("{} Row", egui_phosphor::regular::PLUS))
+                        .on_hover_text("Add an empty row at the end")
+                        .clicked()
+                    {
+                        actions.push(CsvAction::Edit(self.insert_row_edit(None)));
+                    }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let (_, body) = self.split();
                         let shown = if self.order.len() == body.len() {
@@ -400,6 +660,11 @@ impl CsvView {
                             ))
                             .small()
                             .color(palette.text_muted),
+                        )
+                        .on_hover_text(
+                            "Double-click a cell (or Enter) to edit it; Enter keeps the change, \
+                             Tab moves to the next cell, Escape drops it. Right-click a row to \
+                             insert or delete rows.",
                         );
                     });
                 });
@@ -414,14 +679,24 @@ impl CsvView {
             ui.vertical_centered(|ui| {
                 ui.label(RichText::new("Empty file").color(palette.text_muted));
             });
-            return None;
+            return actions;
         }
 
-        let (head, body) = self.split();
+        let offset = usize::from(self.header);
         let row_height = ui.text_style_height(&egui::TextStyle::Body) + 8.0;
-        let mut clicked = None;
         let mut sort_click = None;
+        let mut picked: Option<(usize, usize)> = None;
+        let mut start_edit: Option<(usize, usize)> = None;
+        // (record, column, text, move to the next column)
+        let mut commit: Option<(usize, usize, String, bool)> = None;
+        let mut cancel = false;
+        let mut row_action: Option<(usize, bool)> = None; // (record, insert below / delete)
+        let mut editing = self.editing.take();
+        let selected = self.selected;
+        let reveal = std::mem::take(&mut self.reveal);
+        let accent = palette.accent;
 
+        let (head, body) = self.split();
         // Wider than the panel, the table scrolls: its width must not
         // become the panel's (egui keeps a panel as wide as what it holds,
         // which then filled the window and could no longer be resized).
@@ -440,6 +715,11 @@ impl CsvView {
                     .column(Column::auto().at_least(28.0).resizable(false));
                 for &w in &self.widths {
                     table = table.column(Column::initial(w).at_least(40.0).clip(true));
+                }
+                if let Some((record, _)) = selected.filter(|_| reveal) {
+                    if let Some(row) = self.order.iter().position(|&i| i + offset == record) {
+                        table = table.scroll_to_row(row, None);
+                    }
                 }
                 table
                     .header(row_height + 2.0, |mut header| {
@@ -472,11 +752,11 @@ impl CsvView {
                         body_ui.rows(row_height, self.order.len(), |mut row| {
                             let i = self.order[row.index()];
                             let record = &body[i];
-                            // The number of the record in the file (the header is 1).
-                            let number = i + 1 + usize::from(head.is_some());
+                            let index = i + offset;
+                            row.set_selected(selected.is_some_and(|(r, _)| r == index));
                             row.col(|ui| {
                                 ui.label(
-                                    RichText::new(number.to_string())
+                                    RichText::new((index + 1).to_string())
                                         .small()
                                         .color(palette.text_muted),
                                 );
@@ -484,6 +764,40 @@ impl CsvView {
                             for c in 0..self.columns {
                                 let field = record.fields.get(c).map(String::as_str).unwrap_or("");
                                 let (_, response) = row.col(|ui| {
+                                    if let Some(ed) =
+                                        editing.as_mut().filter(|e| e.record == index && e.col == c)
+                                    {
+                                        let response = ui.add(
+                                            egui::TextEdit::singleline(&mut ed.text)
+                                                .id_salt(("csv_cell", index, c))
+                                                .desired_width(f32::INFINITY),
+                                        );
+                                        if response.has_focus() {
+                                            ed.focused = true;
+                                        } else if !ed.focused {
+                                            response.request_focus();
+                                        }
+                                        let key = |k| ui.input(|i| i.key_pressed(k));
+                                        if key(egui::Key::Escape) {
+                                            cancel = true;
+                                        } else if response.lost_focus() {
+                                            commit = Some((
+                                                index,
+                                                c,
+                                                ed.text.clone(),
+                                                key(egui::Key::Tab),
+                                            ));
+                                        }
+                                        return;
+                                    }
+                                    if selected == Some((index, c)) {
+                                        ui.painter().rect_stroke(
+                                            ui.max_rect().shrink(1.0),
+                                            egui::CornerRadius::same(2),
+                                            egui::Stroke::new(1.5_f32, accent),
+                                            egui::StrokeKind::Inside,
+                                        );
+                                    }
                                     // One line per cell: the rest shows on hover.
                                     let mut lines = field.lines();
                                     let first = lines.next().unwrap_or("");
@@ -510,19 +824,65 @@ impl CsvView {
                                 } else {
                                     response
                                 };
-                                if response.clicked() {
-                                    clicked =
-                                        record.starts.get(c).or(record.starts.first()).copied();
+                                if response.double_clicked() {
+                                    start_edit = Some((index, c));
+                                } else if response.clicked() {
+                                    picked = Some((index, c));
                                 }
+                                response.context_menu(|ui| {
+                                    if ui.button("Edit Cell").clicked() {
+                                        start_edit = Some((index, c));
+                                        ui.close();
+                                    }
+                                    ui.separator();
+                                    if ui.button("Insert Row Below").clicked() {
+                                        row_action = Some((index, true));
+                                        ui.close();
+                                    }
+                                    if ui.button("Delete Row").clicked() {
+                                        row_action = Some((index, false));
+                                        ui.close();
+                                    }
+                                });
                             }
                         });
                     });
             });
 
+        self.editing = editing;
+        if cancel {
+            self.editing = None;
+        }
+        if let Some((record, col, text, next)) = commit {
+            self.editing = None;
+            actions.extend(self.cell_edit(record, col, &text).map(CsvAction::Edit));
+            if next && col + 1 < self.columns {
+                self.begin_edit(record, col + 1, None);
+            }
+        }
+        if let Some((record, col)) = picked {
+            self.selected = Some((record, col));
+            if let Some(&pos) = self.records[record].starts.get(col) {
+                actions.push(CsvAction::Jump(pos));
+            }
+        }
+        if let Some((record, col)) = start_edit {
+            self.begin_edit(record, col, None);
+        }
+        match row_action {
+            Some((record, true)) => {
+                actions.push(CsvAction::Edit(self.insert_row_edit(Some(record))))
+            }
+            Some((record, false)) => {
+                self.selected = None;
+                actions.extend(self.delete_row_edit(record).map(CsvAction::Edit));
+            }
+            None => {}
+        }
         if let Some(c) = sort_click {
             self.sort = Sort::cycle(self.sort, c);
         }
-        clicked
+        actions
     }
 }
 
@@ -667,28 +1027,60 @@ mod tests {
         assert_eq!(visible_rows(&rows, "zzz", None), Vec::<usize>::new());
     }
 
-    /// A view of `text` (as `data.csv`), drawn for a few frames with
-    /// `events` in the last one; the texts painted and the clicked cell.
+    /// `text` with `edit` made.
+    fn apply(text: &str, edit: &TextEdit) -> String {
+        let index = |p: Pos| -> usize {
+            let mut line_start = 0;
+            for (n, l) in text.split_inclusive('\n').enumerate() {
+                if n == p.line {
+                    return line_start + p.col;
+                }
+                line_start += l.chars().count();
+            }
+            line_start + p.col
+        };
+        let chars: Vec<char> = text.chars().collect();
+        let (a, b) = (index(edit.start), index(edit.end));
+        let mut out: String = chars[..a].iter().collect();
+        out.push_str(&edit.text);
+        out.extend(&chars[b..]);
+        out
+    }
+
+    fn view_of(text: &str) -> CsvView {
+        let mut view = CsvView::default();
+        view.update(Path::new("data.csv"), 0, text.len(), || text.to_string());
+        view
+    }
+
+    /// A view of `text` (as `data.csv`) drawn frame by frame; its edits are
+    /// made to `text`, parsed again, as the editor holding it would.
     struct Harness {
         ctx: egui::Context,
         view: CsvView,
+        text: String,
+        version: i32,
         time: f64,
+        /// The cursor positions asked for.
+        jumps: Vec<Pos>,
     }
 
     impl Harness {
         fn new(text: &str) -> Self {
-            let mut view = CsvView::default();
-            view.update(Path::new("data.csv"), 0, text.len(), || text.to_string());
             Self {
                 ctx: egui::Context::default(),
-                view,
+                view: view_of(text),
+                text: text.to_string(),
+                version: 0,
                 time: 0.0,
+                jumps: Vec::new(),
             }
         }
 
         fn frame(&mut self, events: Vec<egui::Event>) -> (Vec<(String, egui::Rect)>, Option<Pos>) {
             use crate::test_frame::{RunFrame, ShowCtx};
-            self.time += 0.5;
+            // Short enough for two clicks to make a double-click.
+            self.time += 0.05;
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
@@ -701,12 +1093,28 @@ mod tests {
             let palette =
                 crate::ui::theme::Palette::from_ui(unicorns_ui::Palette::family(egui::Theme::Dark));
             let view = &mut self.view;
-            let mut clicked = None;
+            let mut actions = Vec::new();
             let out = self.ctx.run_test(input, |ctx| {
                 egui::CentralPanel::default().show_ctx(ctx, |ui| {
-                    clicked = view.show(ui, &palette);
+                    actions = view.show(ui, &palette);
                 });
             });
+            let mut clicked = None;
+            for a in actions {
+                match a {
+                    CsvAction::Jump(p) => {
+                        clicked = Some(p);
+                        self.jumps.push(p);
+                    }
+                    CsvAction::Edit(e) => {
+                        self.text = apply(&self.text, &e);
+                        self.version += 1;
+                        let text = self.text.clone();
+                        self.view
+                            .update(Path::new("data.csv"), self.version, text.len(), || text);
+                    }
+                }
+            }
             let mut texts = Vec::new();
             fn walk(s: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
                 match s {
@@ -724,15 +1132,38 @@ mod tests {
             (texts, clicked)
         }
 
-        /// Clicks the painted text `label`; returns the clicked cell.
-        fn click(&mut self, label: &str) -> Option<Pos> {
+        fn at(&mut self, label: &str) -> egui::Pos2 {
+            // The first frames size the table: where it lands after them.
+            self.frame(vec![]);
+            self.frame(vec![]);
             let (texts, _) = self.frame(vec![]);
-            let at = texts
+            texts
                 .iter()
                 .find(|(t, _)| t == label)
                 .unwrap_or_else(|| panic!("{label:?} painted in {texts:?}"))
                 .1
-                .center();
+                .center()
+        }
+
+        /// Clicks the painted text `label`; returns the clicked cell.
+        fn click(&mut self, label: &str) -> Option<Pos> {
+            let at = self.at(label);
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let a = self
+                .frame(vec![egui::Event::PointerMoved(at), button(true)])
+                .1;
+            self.frame(vec![button(false)]).1.or(a)
+        }
+
+        /// Double-clicks the painted text `label`, then lets the field take
+        /// the focus.
+        fn double_click(&mut self, label: &str) {
+            let at = self.at(label);
             let button = |pressed| egui::Event::PointerButton {
                 pos: at,
                 button: egui::PointerButton::Primary,
@@ -740,7 +1171,41 @@ mod tests {
                 modifiers: egui::Modifiers::NONE,
             };
             self.frame(vec![egui::Event::PointerMoved(at), button(true)]);
-            self.frame(vec![button(false)]).1
+            self.frame(vec![button(false)]);
+            self.frame(vec![button(true)]);
+            self.frame(vec![button(false)]);
+            self.frame(vec![]);
+            self.frame(vec![]);
+        }
+
+        fn key(&mut self, key: egui::Key) {
+            let ev = |pressed| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            };
+            self.frame(vec![ev(true)]);
+            self.frame(vec![ev(false)]);
+            self.frame(vec![]);
+        }
+
+        /// Selects all of the focused field and types `text` over it.
+        fn retype(&mut self, text: &str) {
+            let all = egui::Event::Key {
+                key: egui::Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            };
+            self.frame(vec![
+                egui::Event::ModifiersChanged(egui::Modifiers::COMMAND),
+                all,
+                egui::Event::ModifiersChanged(egui::Modifiers::NONE),
+            ]);
+            self.frame(vec![egui::Event::Text(text.into())]);
         }
 
         /// The painted texts, top to bottom, among `among`.
@@ -829,99 +1294,148 @@ mod tests {
             Some(Sort::Ascending(0))
         );
     }
-}
 
-#[cfg(test)]
-mod panel_tests {
-    use super::*;
-    use crate::test_frame::RunFrame;
-
-    /// The CSV view in a resizable right panel of a 1200pt window, beside
-    /// an editor; one frame with `events`, the panel's outer width.
-    struct PanelHarness {
-        ctx: egui::Context,
-        view: CsvView,
-        time: f64,
-    }
-
-    impl PanelHarness {
-        fn frame(&mut self, events: Vec<egui::Event>) -> f32 {
-            self.time += 0.1;
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1200.0, 700.0),
-                )),
-                time: Some(self.time),
-                events,
-                ..Default::default()
-            };
-            let palette =
-                crate::ui::theme::Palette::from_ui(unicorns_ui::Palette::family(egui::Theme::Dark));
-            let view = &mut self.view;
-            let mut width = 0.0;
-            self.ctx.run_test(input, |ctx| {
-                ctx.root_ui(|root| {
-                    egui::Panel::right("csv_preview")
-                        .resizable(true)
-                        .default_size(600.0)
-                        .min_size(280.0)
-                        .frame(egui::Frame::new())
-                        .show(root, |ui| {
-                            width = ui.max_rect().width();
-                            view.show(ui, &palette);
-                        });
-                    egui::CentralPanel::default().show(root, |ui| ui.label("editor"));
-                });
-            });
-            width
-        }
-
-        /// Drags the panel's edge from `from` to `to` (x).
-        fn drag(&mut self, from: f32, to: f32) -> f32 {
-            let at = |x: f32| egui::pos2(x, 300.0);
-            let button = |x: f32, pressed| egui::Event::PointerButton {
-                pos: at(x),
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            };
-            self.frame(vec![egui::Event::PointerMoved(at(from))]);
-            self.frame(vec![button(from, true)]);
-            let steps = 5;
-            for i in 1..=steps {
-                let x = from + (to - from) * i as f32 / steps as f32;
-                self.frame(vec![egui::Event::PointerMoved(at(x))]);
-            }
-            self.frame(vec![button(to, false)]);
-            self.frame(vec![])
-        }
+    #[test]
+    fn a_field_ends_where_its_text_does() {
+        let r = parse("a,\"b,c\",d\r\ne,f", ',');
+        assert_eq!(r[0].ends[0], Pos { line: 0, col: 1 });
+        assert_eq!(
+            r[0].ends[1],
+            Pos { line: 0, col: 7 },
+            "the closing quote in"
+        );
+        assert_eq!(r[0].ends[2], Pos { line: 0, col: 9 }, "before the \\r");
+        assert_eq!(r[1].ends[1], Pos { line: 1, col: 3 });
     }
 
     #[test]
-    fn a_table_wider_than_its_panel_scrolls_and_the_panel_still_resizes() {
-        let mut text = String::from("id,name,email,city,country,phone,company,job,notes,amount\n");
-        for i in 0..100 {
-            text.push_str(&format!(
-                "{i},Name {i},user{i}@example.com,Some City,France,+33 6 00 00 {i},\
-                 Company {i},Software engineer,Some rather long notes on row {i},{i}.50\n"
-            ));
-        }
-        let mut view = CsvView::default();
-        view.update(Path::new("wide.csv"), 0, text.len(), || text.clone());
-        let mut h = PanelHarness {
-            ctx: egui::Context::default(),
-            view,
-            time: 0.0,
+    fn a_value_is_quoted_only_when_it_has_to_be() {
+        assert_eq!(quote("plain", ','), "plain");
+        assert_eq!(quote("a,b", ','), "\"a,b\"");
+        assert_eq!(quote("a,b", ';'), "a,b");
+        assert_eq!(quote("say \"hi\"", ','), "\"say \"\"hi\"\"\"");
+        assert_eq!(quote("two\nlines", ','), "\"two\nlines\"");
+        assert_eq!(quote(" padded", ','), "\" padded\"");
+    }
+
+    #[test]
+    fn a_cell_edit_replaces_just_its_field() {
+        let text = "name,note\nAda,\"x, y\"\nBob,z\n";
+        let view = view_of(text);
+        let e = view.cell_edit(1, 1, "plain").unwrap();
+        assert_eq!(apply(text, &e), "name,note\nAda,plain\nBob,z\n");
+        let e = view.cell_edit(2, 0, "Bo, b").unwrap();
+        assert_eq!(apply(text, &e), "name,note\nAda,\"x, y\"\n\"Bo, b\",z\n");
+        assert_eq!(view.cell_edit(2, 1, "z"), None, "unchanged");
+    }
+
+    #[test]
+    fn a_cell_past_the_end_of_a_short_record_adds_the_fields() {
+        let text = "a,b,c\n1\n";
+        let view = view_of(text);
+        let e = view.cell_edit(1, 2, "3").unwrap();
+        assert_eq!(apply(text, &e), "a,b,c\n1,,3\n");
+    }
+
+    #[test]
+    fn rows_are_inserted_and_deleted_whole() {
+        let text = "a,b\n1,2\n3,4\n";
+        let view = view_of(text);
+        assert_eq!(
+            apply(text, &view.insert_row_edit(Some(1))),
+            "a,b\n1,2\n,\n3,4\n"
+        );
+        assert_eq!(
+            apply(text, &view.insert_row_edit(None)),
+            "a,b\n1,2\n3,4\n,\n"
+        );
+        assert_eq!(apply(text, &view.delete_row_edit(1).unwrap()), "a,b\n3,4\n");
+        assert_eq!(apply(text, &view.delete_row_edit(2).unwrap()), "a,b\n1,2\n");
+        let one = "only\n";
+        assert_eq!(apply(one, &view_of(one).delete_row_edit(0).unwrap()), "\n");
+        assert_eq!(apply("", &view_of("").insert_row_edit(None)), "");
+    }
+
+    #[test]
+    fn a_double_click_edits_a_cell_and_enter_writes_it_to_the_source() {
+        let mut h = Harness::new(CITIES);
+        h.double_click("Lyon");
+        h.retype("Lille");
+        h.key(egui::Key::Enter);
+        assert_eq!(
+            h.text,
+            "city;population\nParis;2100000\nLille;520000\nNantes;320000\n"
+        );
+        let (texts, _) = h.frame(vec![]);
+        assert!(
+            texts.iter().any(|(t, _)| t == "Lille"),
+            "the table shows it"
+        );
+    }
+
+    #[test]
+    fn escape_drops_the_edit() {
+        let mut h = Harness::new(CITIES);
+        h.double_click("Lyon");
+        h.retype("Lille");
+        h.key(egui::Key::Escape);
+        assert_eq!(h.text, CITIES);
+    }
+
+    #[test]
+    fn tab_writes_the_cell_and_edits_the_next_one() {
+        let mut h = Harness::new(CITIES);
+        h.double_click("Lyon");
+        h.retype("Lille");
+        h.key(egui::Key::Tab);
+        h.frame(vec![]);
+        h.retype("230000");
+        h.key(egui::Key::Enter);
+        assert_eq!(
+            h.text,
+            "city;population\nParis;2100000\nLille;230000\nNantes;320000\n"
+        );
+    }
+
+    #[test]
+    fn a_picked_cell_is_moved_with_the_arrows_and_edited_by_typing() {
+        let mut h = Harness::new(CITIES);
+        h.click("Paris");
+        h.key(egui::Key::ArrowDown);
+        h.key(egui::Key::ArrowRight);
+        h.frame(vec![egui::Event::Text("9".into())]);
+        h.frame(vec![]);
+        h.frame(vec![]);
+        h.key(egui::Key::Enter);
+        assert_eq!(
+            h.text,
+            "city;population\nParis;2100000\nLyon;9\nNantes;320000\n"
+        );
+    }
+
+    #[test]
+    fn delete_empties_the_picked_cell() {
+        let mut h = Harness::new(CITIES);
+        h.click("Nantes");
+        h.key(egui::Key::Delete);
+        assert_eq!(
+            h.text,
+            "city;population\nParis;2100000\nLyon;520000\n;320000\n"
+        );
+    }
+
+    #[test]
+    fn the_row_button_adds_an_empty_row() {
+        let mut h = Harness::new(CITIES);
+        let at = h.at(&format!("{} Row", egui_phosphor::regular::PLUS));
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
         };
-        // Within the panel's 1pt separator.
-        let near = |got: f32, want: f32, what: &str| {
-            assert!((got - want).abs() <= 1.0, "{what}: {got}, not {want}");
-        };
-        for _ in 0..3 {
-            near(h.frame(vec![]), 600.0, "the table does not widen it");
-        }
-        near(h.drag(600.0, 400.0), 800.0, "wider");
-        near(h.drag(400.0, 700.0), 500.0, "narrower");
+        h.frame(vec![egui::Event::PointerMoved(at), button(true)]);
+        h.frame(vec![button(false)]);
+        assert_eq!(h.text, format!("{CITIES};\n"));
     }
 }

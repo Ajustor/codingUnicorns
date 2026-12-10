@@ -982,34 +982,6 @@ pub fn render(app: &mut CodingUnicorns, ui: &mut egui::Ui) {
             });
     }
 
-    // CSV preview: the file as a table, as wide as the source by default.
-    // A click on a cell puts the cursor on it in the source.
-    let csv_path = app
-        .editor
-        .current_path
-        .clone()
-        .filter(|p| app.show_md_preview && crate::ui::csv_view::is_csv(Some(p)));
-    if let Some(path) = csv_path {
-        let half = (ui.available_width() * 0.5).max(320.0);
-        Panel::right("csv_preview")
-            .resizable(true)
-            .default_size(half)
-            .min_size(280.0)
-            .frame(egui::Frame::new().fill(app.palette.bg))
-            .show(ui, |ui| {
-                let buffer = &app.editor.buffer;
-                app.csv_view
-                    .update(&path, app.editor.content_version, buffer.rope_len(), || {
-                        buffer.to_string()
-                    });
-                if let Some(pos) = app.csv_view.show(ui, &app.palette) {
-                    app.editor.cursor.clear_selection();
-                    app.editor.cursor.set_position(pos.line, pos.col);
-                    app.editor.scroll_to_cursor = true;
-                }
-            });
-    }
-
     // Use a zero-margin frame so there's no gap/padding around the editor area
     let central = CentralPanel::default()
         .frame(
@@ -1166,6 +1138,8 @@ pub fn render(app: &mut CodingUnicorns, ui: &mut egui::Ui) {
                             app.file_tree.reload_children();
                         }
                     }
+                } else if csv_table_on(app) {
+                    show_csv_table(app, &mut left_ui);
                 } else if app.tab_manager.active_is_document()
                     || app.editor.current_path.is_some()
                     || app.editor.buffer.rope_len() > 0
@@ -1416,6 +1390,8 @@ pub fn render(app: &mut CodingUnicorns, ui: &mut egui::Ui) {
                             );
                         });
                     }
+                } else if csv_table_on(app) {
+                    show_csv_table(app, ui);
                 } else if app.tab_manager.active_is_document()
                     || app.editor.current_path.is_some()
                     || app.editor.buffer.rope_len() > 0
@@ -1646,6 +1622,68 @@ fn deletion_roots(paths: &[std::path::PathBuf]) -> Vec<&std::path::PathBuf> {
         .iter()
         .filter(|p| !paths.iter().any(|q| q != *p && p.starts_with(q)))
         .collect()
+}
+
+/// Whether the current file is shown as a table rather than as text: the
+/// preview is on and it is a CSV / TSV file.
+fn csv_table_on(app: &CodingUnicorns) -> bool {
+    app.show_md_preview && crate::ui::csv_view::is_csv(app.editor.current_path.as_deref())
+}
+
+/// The current CSV file as an editable table, in place of its text. Its
+/// changes go into the editor's text (so they are saved, undone and redone
+/// as typed ones are), and the keys the hidden editor would take, save, undo
+/// and redo, are handled here.
+fn show_csv_table(app: &mut CodingUnicorns, ui: &mut egui::Ui) {
+    use crate::ui::csv_view::CsvAction;
+    let Some(path) = app.editor.current_path.clone() else {
+        return;
+    };
+    let free = ui.memory(|m| m.focused().is_none());
+    let (save, undo, redo) = ui.input_mut(|i| {
+        let cmd = egui::Modifiers::COMMAND;
+        let cmd_shift = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
+        (
+            i.consume_key(cmd, egui::Key::S),
+            free && i.consume_key(cmd, egui::Key::Z),
+            free && (i.consume_key(cmd_shift, egui::Key::Z) || i.consume_key(cmd, egui::Key::Y)),
+        )
+    });
+    if save {
+        match app.editor.save() {
+            Ok(()) => app.editor.just_saved = true,
+            Err(e) => app.editor.save_error = Some(e.to_string()),
+        }
+    }
+    if undo {
+        app.editor.undo();
+    }
+    if redo {
+        app.editor.redo();
+    }
+    let buffer = &app.editor.buffer;
+    app.csv_view
+        .update(&path, app.editor.content_version, buffer.rope_len(), || {
+            buffer.to_string()
+        });
+    for action in app.csv_view.show(ui, &app.palette) {
+        match action {
+            CsvAction::Jump(pos) => {
+                app.editor.cursor.clear_selection();
+                app.editor.cursor.set_position(pos.line, pos.col);
+                app.editor.scroll_to_cursor = true;
+            }
+            CsvAction::Edit(e) => {
+                app.editor.apply_text_edits(vec![(
+                    e.start.line as u32,
+                    e.start.col as u32,
+                    e.end.line as u32,
+                    e.end.col as u32,
+                    e.text,
+                )]);
+            }
+        }
+    }
 }
 
 fn find_free_path(parent: &std::path::Path, base: &str, _is_dir: bool) -> std::path::PathBuf {
