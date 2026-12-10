@@ -197,99 +197,98 @@ impl ReportDialog {
         }
         let busy = self.sending.is_some();
 
-        let modal = egui::Modal::new(egui::Id::unique("report_issue")).show(ctx, |ui| {
-            ui.set_width(460.0);
-            ui.heading("Report an Issue");
-            ui.add_space(6.0);
-            if url.is_empty() {
-                ui.colored_label(
-                    palette.warning,
-                    "Issue reporting isn't set up in this build (report_url in the config).",
+        let title = match self.kind {
+            Kind::Bug => egui_phosphor::regular::BUG,
+            Kind::Idea => egui_phosphor::regular::LIGHTBULB,
+        };
+        let modal = unicorns_ui::Dialog::new("report_issue", "Report an issue")
+            .icon(title)
+            .subtitle("Sent to the Coding Unicorns team")
+            .width(460.0)
+            .show(ctx, |ui| {
+                if url.is_empty() {
+                    ui.colored_label(
+                        palette.warning,
+                        "Issue reporting isn't set up in this build (report_url in the config).",
+                    );
+                    ui.add_space(6.0);
+                }
+                // Picking the kind moves the focus off the fields: hand it back to
+                // the title, where typing goes on (as when the dialog opens).
+                let picked = ui
+                    .horizontal(|ui| {
+                        let bug = ui.selectable_value(&mut self.kind, Kind::Bug, "🐛 Bug");
+                        let idea = ui.selectable_value(&mut self.kind, Kind::Idea, "💡 Idea");
+                        bug.clicked() || idea.clicked()
+                    })
+                    .inner;
+                ui.add_space(6.0);
+                ui.label("Title");
+                let title = ui.add_enabled(
+                    !busy,
+                    egui::TextEdit::singleline(&mut self.title)
+                        .char_limit(MAX_TITLE)
+                        .desired_width(f32::INFINITY)
+                        .hint_text(match self.kind {
+                            Kind::Bug => "What goes wrong, in a few words",
+                            Kind::Idea => "What you'd like, in a few words",
+                        }),
+                );
+                if picked || std::mem::take(&mut self.focus_title) {
+                    title.request_focus();
+                }
+                ui.add_space(6.0);
+                ui.label(match self.kind {
+                    Kind::Bug => "What did you do, what happened, what did you expect?",
+                    Kind::Idea => "Describe the idea and what it would help with",
+                });
+                ui.add_enabled(
+                    !busy,
+                    egui::TextEdit::multiline(&mut self.description)
+                        .char_limit(MAX_DESCRIPTION)
+                        .desired_rows(8)
+                        .desired_width(f32::INFINITY),
                 );
                 ui.add_space(6.0);
-            }
-            // Picking the kind moves the focus off the fields: hand it back to
-            // the title, where typing goes on (as when the dialog opens).
-            let picked = ui
-                .horizontal(|ui| {
-                    let bug = ui.selectable_value(&mut self.kind, Kind::Bug, "🐛 Bug");
-                    let idea = ui.selectable_value(&mut self.kind, Kind::Idea, "💡 Idea");
-                    bug.clicked() || idea.clicked()
-                })
-                .inner;
-            ui.add_space(6.0);
-            ui.label("Title");
-            let title = ui.add_enabled(
-                !busy,
-                egui::TextEdit::singleline(&mut self.title)
-                    .char_limit(MAX_TITLE)
-                    .desired_width(f32::INFINITY)
-                    .hint_text(match self.kind {
-                        Kind::Bug => "What goes wrong, in a few words",
-                        Kind::Idea => "What you'd like, in a few words",
-                    }),
-            );
-            if picked || std::mem::take(&mut self.focus_title) {
-                title.request_focus();
-            }
-            ui.add_space(6.0);
-            ui.label(match self.kind {
-                Kind::Bug => "What did you do, what happened, what did you expect?",
-                Kind::Idea => "Describe the idea and what it would help with",
-            });
-            ui.add_enabled(
-                !busy,
-                egui::TextEdit::multiline(&mut self.description)
-                    .char_limit(MAX_DESCRIPTION)
-                    .desired_rows(8)
-                    .desired_width(f32::INFINITY),
-            );
-            ui.add_space(6.0);
-            ui.add_enabled(
-                !busy,
-                egui::Checkbox::new(&mut self.attach_log, "Attach the launch log"),
-            )
-            .on_hover_text("The last lines of the log written at startup: paths, modules, errors.");
-            ui.label(
-                egui::RichText::new(format!(
-                    "Also sent: version {} · {}. Don't include passwords or other secrets.",
-                    env!("CARGO_PKG_VERSION"),
-                    os_label()
-                ))
-                .small()
-                .color(palette.text_faint),
-            );
-            let blocker = problem(&self.title, &self.description);
-            if let Some(e) = &self.error {
-                ui.add_space(4.0);
-                ui.colored_label(palette.error, e);
-            }
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                if ui.button("Cancel").clicked() {
-                    self.open = false;
+                ui.add_enabled(
+                    !busy,
+                    egui::Checkbox::new(&mut self.attach_log, "Attach the launch log"),
+                )
+                .on_hover_text(
+                    "The last lines of the log written at startup: paths, modules, errors.",
+                );
+                ui.label(
+                    egui::RichText::new(format!(
+                        "Also sent: version {} · {}. Don't include passwords or other secrets.",
+                        env!("CARGO_PKG_VERSION"),
+                        os_label()
+                    ))
+                    .small()
+                    .color(palette.text_faint),
+                );
+                let blocker = problem(&self.title, &self.description);
+                if let Some(e) = &self.error {
+                    ui.add_space(4.0);
+                    ui.colored_label(palette.error, e);
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                unicorns_ui::dialog::buttons(ui, |ui| {
                     let label = if busy { "Sending…" } else { "Send" };
                     let enabled = !busy && blocker.is_none() && !url.is_empty();
-                    let send = ui
-                        .add_enabled(
-                            enabled,
-                            egui::Button::new(egui::RichText::new(label).color(palette.on_accent))
-                                .fill(palette.accent),
-                        )
+                    let send = unicorns_ui::kit::primary_button(ui, label, enabled)
                         .on_disabled_hover_text(blocker.unwrap_or(""));
                     if send.clicked() {
                         self.send(url, ui.ctx());
+                    }
+                    if ui.button("Cancel").clicked() {
+                        self.open = false;
                     }
                     if busy {
                         ui.spinner();
                     }
                 });
             });
-        });
         // Esc or a click outside closes, except while sending.
-        if modal.should_close() && !busy {
+        if modal.dismissed && !busy {
             self.open = false;
         }
         sent

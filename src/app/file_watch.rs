@@ -574,20 +574,29 @@ impl CodingUnicorns {
             return;
         }
         let mut choice = None;
-        egui::Window::new("File changed on disk")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::RIGHT_TOP, [-16.0, 48.0])
+        let name = file_name(&conflict.path);
+        let dialog = unicorns_ui::Dialog::new("file_changed_on_disk", "File changed on disk")
+            .icon(egui_phosphor::regular::WARNING)
+            .subtitle(&name)
             .show(ctx, |ui| {
-                ui.label(format!(
-                    "\"{}\" was changed on disk.",
-                    file_name(&conflict.path)
-                ));
+                ui.label(format!("\"{name}\" was changed by another program."));
                 if conflict.on_save {
                     ui.label("Saving now would overwrite those changes.");
                 }
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
+                unicorns_ui::dialog::buttons(ui, |ui| {
+                    if conflict.on_save {
+                        if unicorns_ui::kit::danger_button(ui, "Overwrite", true).clicked() {
+                            choice = Some(Choice::Overwrite);
+                        }
+                    } else if unicorns_ui::kit::primary_button(
+                        ui,
+                        "Keep mine (overwrite on save)",
+                        true,
+                    )
+                    .clicked()
+                    {
+                        choice = Some(Choice::KeepMine);
+                    }
                     if ui
                         .button("Reload")
                         .on_hover_text("Discard your edits and load the file from disk")
@@ -595,18 +604,16 @@ impl CodingUnicorns {
                     {
                         choice = Some(Choice::Reload);
                     }
-                    if conflict.on_save {
-                        if ui.button("Overwrite").clicked() {
-                            choice = Some(Choice::Overwrite);
-                        }
-                        if ui.button("Cancel").clicked() {
-                            choice = Some(Choice::Cancel);
-                        }
-                    } else if ui.button("Keep mine (overwrite on save)").clicked() {
-                        choice = Some(Choice::KeepMine);
+                    if conflict.on_save && ui.button("Cancel").clicked() {
+                        choice = Some(Choice::Cancel);
                     }
                 });
             });
+        // Escape cancels a save; a change found while editing must be
+        // answered (it would only be found again).
+        if choice.is_none() && dialog.dismissed && conflict.on_save {
+            choice = Some(Choice::Cancel);
+        }
         let path = conflict.path;
         match choice {
             None => {}

@@ -684,45 +684,43 @@ impl eframe::App for CodingUnicorns {
 
         // App-quit unsaved-changes dialog
         if self.show_close_warning {
-            egui::Window::new("Unsaved Changes")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            // (save all, quit without saving, cancel)
+            let (mut save, mut discard, mut cancel) = (false, false, false);
+            let dialog = unicorns_ui::Dialog::new("quit_unsaved", "Unsaved changes")
+                .icon(egui_phosphor::regular::WARNING)
+                .subtitle("Some files are not saved")
                 .show(ctx, |ui| {
-                    ui.label("You have unsaved files. What would you like to do?");
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Save All & Quit").clicked() {
-                            self.show_close_warning = false;
-                            // A file changed on disk raises the overwrite prompt instead.
-                            if self.save_editor_guarded(true)
-                                && self.save_parked_docs()
-                                && self.save_pane2()
-                            {
-                                self.confirmed_close = true;
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                            }
-                        }
-                        if ui.button("Quit Without Saving").clicked() {
-                            self.confirmed_close = true;
-                            self.show_close_warning = false;
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                        }
-                        if ui.button("Cancel").clicked() {
-                            self.show_close_warning = false;
-                            // A "Restart now" from the updater shouldn't relaunch on a later
-                            // quit; a staged MSI is still applied then, just without relaunch.
-                            use crate::updater::ExitAction;
-                            self.updater.exit_action = match self.updater.exit_action.take() {
-                                Some(ExitAction::Relaunch) => None,
-                                Some(ExitAction::RunMsiThenRelaunch(msi)) => {
-                                    Some(ExitAction::RunMsi(msi))
-                                }
-                                other => other,
-                            };
-                        }
+                    ui.label("Save them before quitting?");
+                    unicorns_ui::dialog::buttons(ui, |ui| {
+                        save =
+                            unicorns_ui::kit::primary_button(ui, "Save All & Quit", true).clicked();
+                        discard = unicorns_ui::kit::danger_button(ui, "Quit Without Saving", true)
+                            .clicked();
+                        cancel = ui.button("Cancel").clicked();
                     });
                 });
+            if save {
+                self.show_close_warning = false;
+                // A file changed on disk raises the overwrite prompt instead.
+                if self.save_editor_guarded(true) && self.save_parked_docs() && self.save_pane2() {
+                    self.confirmed_close = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            } else if discard {
+                self.confirmed_close = true;
+                self.show_close_warning = false;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            } else if cancel || dialog.dismissed {
+                self.show_close_warning = false;
+                // A "Restart now" from the updater shouldn't relaunch on a later
+                // quit; a staged MSI is still applied then, just without relaunch.
+                use crate::updater::ExitAction;
+                self.updater.exit_action = match self.updater.exit_action.take() {
+                    Some(ExitAction::Relaunch) => None,
+                    Some(ExitAction::RunMsiThenRelaunch(msi)) => Some(ExitAction::RunMsi(msi)),
+                    other => other,
+                };
+            }
         }
 
         // Close-tab unsaved-changes dialog (Ctrl+W, or × / middle-click on a tab)
@@ -730,37 +728,38 @@ impl eframe::App for CodingUnicorns {
             self.close_tab_id_pending = self.tab_manager.close_request.take();
         }
         if let Some(pending_id) = self.close_tab_id_pending {
-            egui::Window::new("Close Tab")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            let tab_title = self
+                .tab_manager
+                .tabs
+                .iter()
+                .find(|t| t.id == pending_id)
+                .map(|t| t.title.clone())
+                .unwrap_or_default();
+            let (mut save, mut discard, mut cancel) = (false, false, false);
+            let dialog = unicorns_ui::Dialog::new("close_tab_unsaved", "Close tab")
+                .icon(egui_phosphor::regular::WARNING)
+                .subtitle(&tab_title)
                 .show(ctx, |ui| {
-                    let tab_title = self
-                        .tab_manager
-                        .tabs
-                        .iter()
-                        .find(|t| t.id == pending_id)
-                        .map(|t| t.title.clone())
-                        .unwrap_or_default();
-                    ui.label(format!("\"{}\" has unsaved changes.", tab_title));
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Save & Close").clicked() {
-                            self.close_tab_id_pending = None;
-                            if self.save_tab(pending_id) {
-                                self.tab_manager.close(pending_id);
-                                self.load_active_tab();
-                            }
-                        }
-                        if ui.button("Discard & Close").clicked() {
-                            self.close_tab_id_pending = None;
-                            self.discard_tab(pending_id);
-                        }
-                        if ui.button("Cancel").clicked() {
-                            self.close_tab_id_pending = None;
-                        }
+                    ui.label(format!("\"{tab_title}\" has unsaved changes."));
+                    unicorns_ui::dialog::buttons(ui, |ui| {
+                        save = unicorns_ui::kit::primary_button(ui, "Save & Close", true).clicked();
+                        discard =
+                            unicorns_ui::kit::danger_button(ui, "Discard & Close", true).clicked();
+                        cancel = ui.button("Cancel").clicked();
                     });
                 });
+            if save {
+                self.close_tab_id_pending = None;
+                if self.save_tab(pending_id) {
+                    self.tab_manager.close(pending_id);
+                    self.load_active_tab();
+                }
+            } else if discard {
+                self.close_tab_id_pending = None;
+                self.discard_tab(pending_id);
+            } else if cancel || dialog.dismissed {
+                self.close_tab_id_pending = None;
+            }
         }
 
         // All global shortcuts in one ctx.input() call to avoid double-read

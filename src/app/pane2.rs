@@ -246,26 +246,25 @@ impl CodingUnicorns {
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default();
         let mut choice = None;
-        egui::Window::new("Unsaved Changes")
-            .id(egui::Id::unique("pane2-close"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        let mut cancel = false;
+        let dialog = unicorns_ui::Dialog::new("pane2-close", "Close tab")
+            .icon(egui_phosphor::regular::WARNING)
+            .subtitle(&name)
             .show(ctx, |ui| {
                 ui.label(format!("\"{name}\" has unsaved changes in the right pane."));
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if ui.button("Save & Close").clicked() {
+                unicorns_ui::dialog::buttons(ui, |ui| {
+                    if unicorns_ui::kit::primary_button(ui, "Save & Close", true).clicked() {
                         choice = Some(true);
                     }
-                    if ui.button("Discard & Close").clicked() {
+                    if unicorns_ui::kit::danger_button(ui, "Discard & Close", true).clicked() {
                         choice = Some(false);
                     }
-                    if ui.button("Cancel").clicked() {
-                        self.pane2_close_pending = None;
-                    }
+                    cancel = ui.button("Cancel").clicked();
                 });
             });
+        if cancel || (choice.is_none() && dialog.dismissed) {
+            self.pane2_close_pending = None;
+        }
         let Some(save) = choice else {
             return;
         };
