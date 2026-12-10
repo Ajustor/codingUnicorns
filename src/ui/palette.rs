@@ -564,83 +564,87 @@ impl CommandPalette {
                     if let Some(msg) = self.empty_message(mode, &effective_query) {
                         ui.label(egui::RichText::new(msg).color(egui::Color32::GRAY));
                     }
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        // Selected row: solid accent with its contrasting text
-                        // (the default is accent text on a translucent accent).
-                        let visuals = ui.visuals_mut();
-                        visuals.selection.bg_fill = palette.accent;
-                        visuals.selection.stroke.color = palette.on_accent;
-                        for (i, entry) in self.entries.clone().iter().enumerate() {
-                            let is_selected = i == sel;
-                            match entry {
-                                PaletteEntry::File(path) => {
-                                    let name = path
-                                        .file_name()
-                                        .map(|n| n.to_string_lossy().to_string())
-                                        .unwrap_or_default();
-                                    let dir = path
-                                        .parent()
-                                        .map(|p| p.to_string_lossy().to_string())
-                                        .unwrap_or_default();
-                                    let resp = ui.selectable_label(
-                                        is_selected,
-                                        format!("{}\n  {}", name, dir),
-                                    );
-                                    if is_selected {
-                                        resp.scroll_to_me(None);
-                                    }
-                                    if resp.clicked() {
-                                        opened_file = Some(path.clone());
-                                        close = true;
-                                    }
-                                }
-                                PaletteEntry::Command(cmd) => {
-                                    let label = format!(
-                                        "⚡  {}{}",
-                                        cmd.label(),
-                                        if cmd.shortcut().is_empty() {
-                                            String::new()
-                                        } else {
-                                            format!(
-                                                "    {}",
-                                                crate::keybinds::platform_label(cmd.shortcut())
-                                            )
+                    // As wide as the palette: shrunk to its rows, the scroll
+                    // bar sat after the longest one, mid-window.
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            // Selected row: solid accent with its contrasting text
+                            // (the default is accent text on a translucent accent).
+                            let visuals = ui.visuals_mut();
+                            visuals.selection.bg_fill = palette.accent;
+                            visuals.selection.stroke.color = palette.on_accent;
+                            for (i, entry) in self.entries.clone().iter().enumerate() {
+                                let is_selected = i == sel;
+                                match entry {
+                                    PaletteEntry::File(path) => {
+                                        let name = path
+                                            .file_name()
+                                            .map(|n| n.to_string_lossy().to_string())
+                                            .unwrap_or_default();
+                                        let dir = path
+                                            .parent()
+                                            .map(|p| p.to_string_lossy().to_string())
+                                            .unwrap_or_default();
+                                        let resp = ui.selectable_label(
+                                            is_selected,
+                                            format!("{}\n  {}", name, dir),
+                                        );
+                                        if is_selected {
+                                            resp.scroll_to_me(None);
                                         }
-                                    );
-                                    let color = if is_selected {
-                                        palette.on_accent
-                                    } else {
-                                        palette.accent
-                                    };
-                                    let resp = ui.selectable_label(
-                                        is_selected,
-                                        egui::RichText::new(label).color(color),
-                                    );
-                                    if is_selected {
-                                        resp.scroll_to_me(None);
-                                    }
-                                    if resp.clicked() {
-                                        triggered_cmd = Some(cmd.clone());
-                                        close = true;
-                                    }
-                                }
-                                PaletteEntry::WorkspaceSymbol(_)
-                                | PaletteEntry::DocumentSymbol(_) => {
-                                    let label = symbol_label(entry, workspace.as_deref());
-                                    let resp = ui.selectable_label(is_selected, label);
-                                    if is_selected {
-                                        resp.scroll_to_me(None);
-                                    }
-                                    if resp.clicked() {
-                                        if let Some(loc) = self.symbol_location(entry) {
-                                            self.picked_location = Some(loc);
+                                        if resp.clicked() {
+                                            opened_file = Some(path.clone());
                                             close = true;
+                                        }
+                                    }
+                                    PaletteEntry::Command(cmd) => {
+                                        let label = format!(
+                                            "⚡  {}{}",
+                                            cmd.label(),
+                                            if cmd.shortcut().is_empty() {
+                                                String::new()
+                                            } else {
+                                                format!(
+                                                    "    {}",
+                                                    crate::keybinds::platform_label(cmd.shortcut())
+                                                )
+                                            }
+                                        );
+                                        let color = if is_selected {
+                                            palette.on_accent
+                                        } else {
+                                            palette.accent
+                                        };
+                                        let resp = ui.selectable_label(
+                                            is_selected,
+                                            egui::RichText::new(label).color(color),
+                                        );
+                                        if is_selected {
+                                            resp.scroll_to_me(None);
+                                        }
+                                        if resp.clicked() {
+                                            triggered_cmd = Some(cmd.clone());
+                                            close = true;
+                                        }
+                                    }
+                                    PaletteEntry::WorkspaceSymbol(_)
+                                    | PaletteEntry::DocumentSymbol(_) => {
+                                        let label = symbol_label(entry, workspace.as_deref());
+                                        let resp = ui.selectable_label(is_selected, label);
+                                        if is_selected {
+                                            resp.scroll_to_me(None);
+                                        }
+                                        if resp.clicked() {
+                                            if let Some(loc) = self.symbol_location(entry) {
+                                                self.picked_location = Some(loc);
+                                                close = true;
+                                            }
                                         }
                                     }
                                 }
                             }
-                        }
-                    });
+                        });
 
                     if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                         close = true;
@@ -984,6 +988,21 @@ mod tests {
             });
             rows.sort_by(|a, b| a.top().partial_cmp(&b.top()).unwrap());
             rows
+        }
+
+        /// The scroll bar of the last frame: the thin, tall widget that is
+        /// dragged.
+        fn scroll_bar(&self) -> Option<Rect> {
+            self.ctx.viewport(|vp| {
+                let w = &vp.prev_pass.widgets;
+                w.layer_ids()
+                    .flat_map(|l| w.get_layer(l))
+                    .filter(|r| {
+                        r.sense.senses_drag() && r.rect.width() < 20.0 && r.rect.height() > 100.0
+                    })
+                    .map(|r| r.rect)
+                    .next()
+            })
         }
 
         fn files(&self) -> Vec<String> {
@@ -1510,5 +1529,18 @@ mod tests {
         let mut out = Vec::new();
         walk_dir_fallback(std::path::Path::new("definitely/not/here/xyz"), &mut out);
         assert!(out.is_empty());
+    }
+
+    #[test]
+    fn the_scroll_bar_runs_along_the_palettes_right_edge() {
+        let mut h = Harness::new(&[]);
+        h.query(">");
+        let bar = h.scroll_bar().expect("the commands overflow: a scroll bar");
+        // The palette is 560pt wide, centred on the 1024pt screen.
+        let right = 1024.0 / 2.0 + 280.0;
+        assert!(
+            bar.right() > right - 30.0,
+            "{bar:?}, palette's right edge at {right}"
+        );
     }
 }
