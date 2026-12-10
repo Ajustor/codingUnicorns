@@ -8,6 +8,20 @@ de mise à jour de l'application : les deux fichiers évoluent ensemble.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les
 numéros de version suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [0.31.2] - 2026-12-10
+
+### Corrigé
+
+- Un clic loin sur une longue ligne tombe sur le caractère sous le pointeur, et
+  le curseur et la sélection se placent exactement sur le texte.
+- Fermer la fenêtre depuis la barre des tâches alors qu'elle est réduite, avec
+  des fichiers non enregistrés, la fait réapparaître avec l'avertissement.
+
+### Modifié
+
+- Les indications des champs de texte vides sont estompées, comme des
+  indications.
+
 ## [0.31.1] - 2026-12-08
 
 ### Modifié

@@ -8,6 +8,19 @@ translation, [`CHANGELOG.fr.md`](CHANGELOG.fr.md), is kept in step with it.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.31.2] - 2026-12-10
+
+### Fixed
+
+- A click far along a long line lands on the character under the pointer, and
+  the caret and selection sit exactly on the text.
+- Closing the window from the taskbar while it is minimized, with unsaved
+  files, brings it back with the unsaved-changes warning.
+
+### Changed
+
+- Hints in empty text fields are drawn faded, as hints.
+
 ## [0.31.1] - 2026-12-08
 
 ### Changed
