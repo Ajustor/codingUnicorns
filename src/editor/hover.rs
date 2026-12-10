@@ -251,6 +251,7 @@ pub(super) fn inline_markdown_job(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui::epaint::text::ByteRangeExt as _;
 
     /// Render sections as comparable strings.
     fn describe(text: &str) -> Vec<String> {
@@ -332,7 +333,7 @@ mod tests {
         job.sections
             .iter()
             .map(|s| Seg {
-                text: job.text[s.byte_range.clone()].to_string(),
+                text: job.text[s.byte_range.as_usize()].to_string(),
                 italics: s.format.italics,
                 color: s.format.color,
                 monospace: s.format.font_id.family == egui::FontFamily::Monospace,
@@ -407,9 +408,11 @@ mod tests {
         let segs = segments("call `foo()` here");
         assert_eq!(
             segs.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(),
-            vec!["call ", " ", "foo()", " ", " here"]
+            // egui merges the padding into the code: one section, same format.
+            vec!["call ", " foo() ", " here"]
         );
-        for seg in &segs[1..4] {
+        {
+            let seg = &segs[1];
             assert!(seg.monospace);
             assert_eq!(seg.color, colors().code);
             assert_eq!(seg.size, 13.0);
@@ -446,7 +449,7 @@ after"
     #[test]
     fn unterminated_markers_consume_rest_of_line() {
         assert_eq!(texts("x *it"), vec!["x ", "it"]);
-        assert_eq!(texts("x `code"), vec!["x ", " ", "code", " "]);
+        assert_eq!(texts("x `code"), vec!["x ", " code "]);
     }
 
     #[test]

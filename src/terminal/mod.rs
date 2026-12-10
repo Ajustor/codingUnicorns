@@ -331,7 +331,7 @@ Is it installed and on PATH?
         );
         let resp = ui.interact(
             rect,
-            ui.id().with("term_select"),
+            ui.scope_id().with("term_select"),
             egui::Sense::click_and_drag(),
         );
         let char_w = style.char_w.max(1.0);
@@ -410,7 +410,7 @@ Is it installed and on PATH?
         let term_rect = ui.available_rect_before_wrap();
 
         // Fit the PTY grid to the panel: frame margins are 8px left/right, 4px top/bottom.
-        let char_w = ui.fonts(|f| f.glyph_width(&egui::FontId::monospace(FONT_SIZE), 'M'));
+        let char_w = ui.fonts_mut(|f| f.glyph_width(&egui::FontId::monospace(FONT_SIZE), 'M'));
         let grid_avail = egui::vec2(
             content_width - ui.spacing().scroll.allocated_width(),
             term_rect.height() - 8.0,
@@ -449,7 +449,10 @@ Is it installed and on PATH?
                     .auto_shrink([false, false])
                     .id_salt("term_scroll")
                     // Dragging selects text instead of scrolling.
-                    .drag_to_scroll(false)
+                    .scroll_source(egui::scroll_area::ScrollSource {
+                        drag: egui::scroll_area::DragScroll::Never,
+                        ..Default::default()
+                    })
                     // Always on: egui then follows new output while the view is at
                     // the bottom, and stops once the user scrolls up. Enabling it
                     // only on frames with output let idle frames (while the output
@@ -781,7 +784,7 @@ fn render_row(
             i = j;
         }
 
-        let galley = ui.fonts(|f| f.layout_job(job));
+        let galley = ui.fonts_mut(|f| f.layout_job(job));
         ui.painter().galley(rect.left_top(), galley, default_fg);
     }
 
@@ -794,7 +797,7 @@ fn render_row(
             + if prefix.is_empty() {
                 0.0
             } else {
-                ui.fonts(|f| {
+                ui.fonts_mut(|f| {
                     f.layout_no_wrap(prefix, font_id.clone(), egui::Color32::WHITE)
                         .size()
                         .x
@@ -819,6 +822,8 @@ fn render_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_frame::{RunFrame, ShowCtx};
+    use egui::epaint::text::ByteRangeExt as _;
     use std::sync::{Arc, Mutex};
 
     #[derive(Clone, Default)]
@@ -950,6 +955,8 @@ mod tests {
             egui::Event::PointerMoved(egui::pos2(300.0, 300.0)),
             egui::Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Point,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
                 delta: egui::vec2(0.0, 100_000.0),
                 modifiers: none,
             },
@@ -1051,6 +1058,8 @@ mod tests {
             egui::Event::PointerMoved(egui::pos2(300.0, 300.0)),
             egui::Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Point,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
                 delta: egui::vec2(0.0, 100_000.0),
                 modifiers: egui::Modifiers::NONE,
             },
@@ -1089,11 +1098,11 @@ mod tests {
                 egui::vec2(800.0, 600.0),
             )),
             events,
-            modifiers,
             ..Default::default()
         };
-        ctx.run(raw, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| t.show_content(ui, &palette));
+        let raw = crate::test_frame::with_modifiers(raw, modifiers);
+        ctx.run_test(raw, |ctx| {
+            egui::CentralPanel::default().show_ctx(ctx, |ui| t.show_content(ui, &palette));
         })
     }
 
@@ -1120,14 +1129,14 @@ mod tests {
             )),
             ..Default::default()
         };
-        let out = egui::Context::default().run(raw, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| t.show_content(ui, &light));
+        let out = egui::Context::default().run_test(raw, |ctx| {
+            egui::CentralPanel::default().show_ctx(ctx, |ui| t.show_content(ui, &light));
         });
         fn sections(shape: &egui::Shape, out: &mut Vec<(String, Color32, Color32)>) {
             match shape {
                 egui::Shape::Text(t) => {
                     for s in &t.galley.job.sections {
-                        let text = t.galley.job.text[s.byte_range.clone()].to_string();
+                        let text = t.galley.job.text[s.byte_range.as_usize()].to_string();
                         out.push((text, s.format.color, s.format.background));
                     }
                 }
@@ -1343,7 +1352,7 @@ mod tests {
         let (mut t, tx, out) = fake_terminal();
         tx.send(text.as_bytes().to_vec()).unwrap();
         run_frame_in(ctx, &mut t, vec![], egui::Modifiers::NONE);
-        let char_w = ctx.fonts(|f| f.glyph_width(&egui::FontId::monospace(FONT_SIZE), 'M'));
+        let char_w = ctx.fonts_mut(|f| f.glyph_width(&egui::FontId::monospace(FONT_SIZE), 'M'));
         // CentralPanel margin (8) + terminal frame margin (8 left, 4 top).
         let origin = egui::pos2(16.0, 12.0);
         let cell = move |line: usize, col: usize| {

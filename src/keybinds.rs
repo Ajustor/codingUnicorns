@@ -176,16 +176,14 @@ impl KeybindingRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_frame::RunFrame;
     use egui::{Key, Modifiers};
 
     /// Run `f` against the `InputState` of a headless frame in which `key` was
     /// pressed while `mods` were held (or no key at all when `key` is None).
     fn with_input<R>(key: Option<Key>, mods: Modifiers, f: impl Fn(&egui::InputState) -> R) -> R {
         let ctx = egui::Context::default();
-        let mut raw = egui::RawInput {
-            modifiers: mods,
-            ..Default::default()
-        };
+        let mut raw = crate::test_frame::with_modifiers(egui::RawInput::default(), mods);
         if let Some(key) = key {
             raw.events.push(egui::Event::Key {
                 key,
@@ -196,7 +194,7 @@ mod tests {
             });
         }
         let mut out = None;
-        let _ = ctx.run(raw, |ctx| out = Some(ctx.input(&f)));
+        let _ = ctx.run_test(raw, |ctx| out = Some(ctx.input(&f)));
         out.unwrap()
     }
 

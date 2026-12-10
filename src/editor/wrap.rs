@@ -324,7 +324,7 @@ impl Editor {
             if to <= from {
                 return 0.0;
             }
-            ui.fonts(|f| {
+            ui.fonts_mut(|f| {
                 f.layout_no_wrap(
                     chars[from..to].iter().collect(),
                     p.font_id.clone(),
@@ -486,7 +486,7 @@ impl Editor {
         );
         let rows = jobs.len();
         for (i, job) in jobs.into_iter().enumerate() {
-            let galley = ui.fonts(|f| f.layout_job(job));
+            let galley = ui.fonts_mut(|f| f.layout_job(job));
             if i + 1 == rows {
                 if let Some(blame) = &p.inline_blame {
                     let pos = egui::pos2(p.x_start + galley.size().x, y + i as f32 * lh + lh * 0.5);

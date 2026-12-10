@@ -533,8 +533,8 @@ impl CommandPalette {
             .resizable(false)
             .collapsible(false)
             .fixed_pos(egui::pos2(
-                ctx.screen_rect().center().x - 280.0,
-                ctx.screen_rect().top() + 60.0,
+                ctx.content_rect().center().x - 280.0,
+                ctx.content_rect().top() + 60.0,
             ))
             .fixed_size(egui::vec2(560.0, 420.0))
             .show(ctx, |ui| {
@@ -805,6 +805,7 @@ impl Default for CommandPalette {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_frame::RunFrame;
     use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect};
 
     // ---- command metadata ----
@@ -940,7 +941,7 @@ mod tests {
             let mut res = (None, None);
             let mut ws = None;
             let Self { ctx, p, tree } = self;
-            let _ = ctx.run(input, |ctx| {
+            let _ = ctx.run_test(input, |ctx| {
                 res = p.show(ctx, tree, &mut ws, palette);
             });
             res
@@ -1217,7 +1218,7 @@ mod tests {
         h.query(">");
         let mut ws = None;
         let Harness { ctx, p, tree } = &mut h;
-        let out = ctx.run(RawInput::default(), |ctx| {
+        let out = ctx.run_test(RawInput::default(), |ctx| {
             p.show(ctx, tree, &mut ws, palette);
         });
         // Colors of the command rows' text, in drawing order.

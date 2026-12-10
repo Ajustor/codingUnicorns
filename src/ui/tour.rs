@@ -268,7 +268,7 @@ impl Tour {
             return false;
         };
         let step = &STEPS[index];
-        let screen = ctx.screen_rect();
+        let screen = ctx.content_rect();
         let hole = self
             .anchors
             .rect(step.target)
@@ -276,7 +276,7 @@ impl Tour {
             .filter(|r| r.is_positive());
 
         // Backdrop: swallows clicks and hovers so the UI behind stays still.
-        egui::Area::new(egui::Id::new("tour_backdrop"))
+        egui::Area::new(egui::Id::unique("tour_backdrop"))
             .order(egui::Order::Foreground)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
@@ -303,7 +303,7 @@ impl Tour {
 
         let pos = card_position(screen, hole, self.card_size);
         let mut ended = false;
-        let card = egui::Area::new(egui::Id::new("tour_card"))
+        let card = egui::Area::new(egui::Id::unique("tour_card"))
             .order(egui::Order::Tooltip)
             .fixed_pos(pos)
             .show(ctx, |ui| {

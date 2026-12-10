@@ -197,7 +197,7 @@ impl ReportDialog {
         }
         let busy = self.sending.is_some();
 
-        let modal = egui::Modal::new(egui::Id::new("report_issue")).show(ctx, |ui| {
+        let modal = egui::Modal::new(egui::Id::unique("report_issue")).show(ctx, |ui| {
             ui.set_width(460.0);
             ui.heading("Report an Issue");
             ui.add_space(6.0);

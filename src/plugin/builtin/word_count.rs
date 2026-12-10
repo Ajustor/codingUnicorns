@@ -66,6 +66,7 @@ impl Plugin for WordCountPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_frame::{RunFrame, ShowCtx};
 
     fn ctx(text: &str) -> PluginContext<'_> {
         PluginContext {
@@ -129,8 +130,9 @@ mod tests {
         let mut p = WordCountPlugin::new();
         p.update(&ctx("a b c"));
         let ectx = egui::Context::default();
-        let _ = ectx.run(egui::RawInput::default(), |c| {
-            egui::CentralPanel::default().show(c, |ui| p.render_sidebar("word-count.panel", ui));
+        let _ = ectx.run_test(egui::RawInput::default(), |c| {
+            egui::CentralPanel::default()
+                .show_ctx(c, |ui| p.render_sidebar("word-count.panel", ui));
         });
     }
 }

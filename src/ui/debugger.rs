@@ -182,7 +182,7 @@ impl DebuggerPanel {
                 .max_height(220.0)
                 .show(ui, |ui| {
                     for scope in scopes {
-                        let id = ui.id().with(("dap_scope", &scope.name));
+                        let id = ui.scope_id().with(("dap_scope", &scope.name));
                         egui::CollapsingHeader::new(RichText::new(&scope.name).size(11.0).strong())
                             .id_salt(id)
                             .default_open(!scope.expensive)
@@ -214,7 +214,7 @@ impl DebuggerPanel {
                         if ui.small_button("✕").on_hover_text("Remove watch").clicked() {
                             remove_watch = Some(i);
                         }
-                        let id = ui.id().with(("dap_watch", expr));
+                        let id = ui.scope_id().with(("dap_watch", expr));
                         match dap.watch_result(expr) {
                             Some(WatchResult::Value {
                                 value,
@@ -411,6 +411,8 @@ fn show_children(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_frame::{RunFrame, ShowCtx};
+    use egui::epaint::text::ByteRangeExt as _;
 
     fn light() -> unicorns_ui::Palette {
         unicorns_ui::Palette::family(egui::Theme::Light)
@@ -435,8 +437,8 @@ mod tests {
         };
         let mut out = None;
         for _ in 0..2 {
-            out = Some(ctx.run(raw.clone(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            out = Some(ctx.run_test(raw.clone(), |ctx| {
+                egui::CentralPanel::default().show_ctx(ctx, |ui| {
                     panel.show(ui, &mut dap, None);
                 });
             }));
@@ -446,7 +448,7 @@ mod tests {
                 egui::Shape::Text(t) => {
                     for s in &t.galley.job.sections {
                         out.push((
-                            t.galley.job.text[s.byte_range.clone()].into(),
+                            t.galley.job.text[s.byte_range.as_usize()].into(),
                             s.format.color,
                         ));
                     }

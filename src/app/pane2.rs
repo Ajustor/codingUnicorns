@@ -247,7 +247,7 @@ impl CodingUnicorns {
             .unwrap_or_default();
         let mut choice = None;
         egui::Window::new("Unsaved Changes")
-            .id(egui::Id::new("pane2-close"))
+            .id(egui::Id::unique("pane2-close"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])

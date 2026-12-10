@@ -34,7 +34,8 @@ pub enum MenuAction {
 }
 
 /// Draw the title bar at the top of the window and do what was asked in it.
-pub fn show(app: &mut CodingUnicorns, ctx: &egui::Context) {
+pub fn show(app: &mut CodingUnicorns, ui: &mut egui::Ui) {
+    let ctx = &ui.ctx().clone();
     let p = app.palette.ui;
     let icon = app.app_icon.clone();
     let recent = app.config.recent_workspaces.clone();
@@ -44,11 +45,11 @@ pub fn show(app: &mut CodingUnicorns, ctx: &egui::Context) {
     let preview_on = app.show_md_preview;
     let mut actions = Vec::new();
     let mut open_git = false;
-    egui::TopBottomPanel::top("title_bar")
-        .exact_height(HEIGHT)
+    egui::Panel::top("title_bar")
+        .exact_size(HEIGHT)
         .frame(egui::Frame::NONE)
         .show_separator_line(false)
-        .show(ctx, |ui| {
+        .show(ui, |ui| {
             unicorns_ui::TitleBar::new(&p)
                 .icon(icon.as_ref())
                 .height(HEIGHT)
@@ -73,7 +74,7 @@ pub fn show(app: &mut CodingUnicorns, ctx: &egui::Context) {
 /// The menus, as before in the menu bar. Returns what was picked.
 pub fn menus(ui: &mut egui::Ui, recent: &[String]) -> Vec<MenuAction> {
     let mut actions = Vec::new();
-    egui::menu::bar(ui, |ui| {
+    egui::MenuBar::new().ui(ui, |ui| {
         ui.menu_button("File", |ui| file_menu(ui, recent, &mut actions));
         ui.menu_button("View", |ui| view_menu(ui, &mut actions));
         ui.menu_button("Git", |ui| {
@@ -103,7 +104,7 @@ pub fn menus(ui: &mut egui::Ui, recent: &[String]) -> Vec<MenuAction> {
 fn item(ui: &mut egui::Ui, label: &str, action: MenuAction, actions: &mut Vec<MenuAction>) {
     if ui.button(label).clicked() {
         actions.push(action);
-        ui.close_menu();
+        ui.close();
     }
 }
 
@@ -137,7 +138,7 @@ fn file_menu(ui: &mut egui::Ui, recent: &[String], actions: &mut Vec<MenuAction>
             .clicked();
         if clear {
             actions.push(MenuAction::ClearRecent);
-            ui.close_menu();
+            ui.close();
         }
     });
     item(
@@ -282,6 +283,7 @@ fn run(app: &mut CodingUnicorns, ctx: &egui::Context, action: MenuAction) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_frame::{RunFrame, ShowCtx};
 
     /// A headless window drawing `body` in a central panel.
     struct Bar {
@@ -306,8 +308,8 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let out = self.ctx.run(raw, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| body(ui));
+            let out = self.ctx.run_test(raw, |ctx| {
+                egui::CentralPanel::default().show_ctx(ctx, |ui| body(ui));
             });
             self.texts.clear();
             for c in &out.shapes {
@@ -427,8 +429,8 @@ mod tests {
         };
         for (on, expected) in [(true, p.chrome_text), (false, p.chrome_text_weak)] {
             let ctx = egui::Context::default();
-            let out = ctx.run(egui::RawInput::default(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            let out = ctx.run_test(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show_ctx(ctx, |ui| {
                     preview_toggle(ui, on, &p);
                 });
             });

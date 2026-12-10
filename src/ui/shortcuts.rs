@@ -20,7 +20,7 @@ impl ShortcutsHelp {
             return;
         }
 
-        let screen = ctx.screen_rect();
+        let screen = ctx.content_rect();
         egui::Window::new("Keyboard Shortcuts")
             .open(&mut self.open)
             .resizable(false)
@@ -176,6 +176,7 @@ fn row(ui: &mut egui::Ui, keys: &str, description: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_frame::RunFrame;
     use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect};
 
     fn input(events: Vec<Event>) -> RawInput {
@@ -200,7 +201,7 @@ mod tests {
         kb: &crate::config::KeyBindings,
         events: Vec<Event>,
     ) -> Vec<String> {
-        let out = ctx.run(input(events), |ctx| help.show(ctx, kb));
+        let out = ctx.run_test(input(events), |ctx| help.show(ctx, kb));
         let mut texts = Vec::new();
         for c in &out.shapes {
             collect_texts(&c.shape, &mut texts);

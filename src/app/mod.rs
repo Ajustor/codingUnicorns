@@ -644,8 +644,9 @@ impl eframe::App for CodingUnicorns {
         }
     }
 
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        crate::launch_log::first_frame();
+    /// Before each `ui`, and alone while the window is minimized or hidden
+    /// (eframe then draws nothing): what must happen even then.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Handle window close request — warn about unsaved files
         let close_requested = ctx.input(|i| i.viewport().close_requested());
         let any_unsaved =
@@ -653,10 +654,20 @@ impl eframe::App for CodingUnicorns {
         if close_requested && any_unsaved && !self.confirmed_close {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.show_close_warning = true;
+            // Closed from the taskbar while minimized: show the warning.
+            if ctx.input(|i| i.viewport().minimized == Some(true)) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
         }
-
-        self.update_updater(ctx);
+        // Paths sent by another launch: they bring a minimized window up.
         self.open_forwarded_paths(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = &ui.ctx().clone();
+        crate::launch_log::first_frame();
+        self.update_updater(ctx);
 
         if self.tour.handle_keys(ctx) {
             self.end_tour();
@@ -1331,7 +1342,7 @@ impl eframe::App for CodingUnicorns {
         } else if self.git_status.remote_busy().is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
-        crate::ui::layout::render(self, ctx);
+        crate::ui::layout::render(self, ui);
         if let Some((scope, anchor)) = self.tab_manager.bulk_close.take() {
             self.close_tabs(scope, Some(anchor));
         }

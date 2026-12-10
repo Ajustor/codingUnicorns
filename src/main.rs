@@ -24,6 +24,8 @@ mod single_instance;
 mod storing;
 mod tabs;
 mod terminal;
+#[cfg(test)]
+mod test_frame;
 mod ui;
 mod updater;
 
@@ -346,7 +348,7 @@ mod tests {
     fn the_title_bar_icon_is_a_small_square_texture() {
         let ctx = egui::Context::default();
         let icon = super::app_icon_texture(&ctx).expect("assets/icon.png must decode");
-        assert_eq!(icon.size(), [36, 36]);
+        assert_eq!(icon.resolution(), [36, 36]);
     }
 
     #[test]

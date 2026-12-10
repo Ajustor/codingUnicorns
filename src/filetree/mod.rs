@@ -359,29 +359,29 @@ impl FileTree {
                 resp.context_menu(|ui| {
                     if ui.button("New File").clicked() {
                         *ctx.action = Some(FileTreeAction::NewFile(entry.path.clone()));
-                        ui.close_menu();
+                        ui.close();
                     }
                     if ui.button("New Folder").clicked() {
                         *ctx.action = Some(FileTreeAction::NewFolder(entry.path.clone()));
-                        ui.close_menu();
+                        ui.close();
                     }
                     ui.separator();
                     if ui.button("Rename").clicked() {
                         *ctx.rename_state = Some((entry.path.clone(), entry.name.clone()));
-                        ui.close_menu();
+                        ui.close();
                     }
                     if ui.button("Delete Folder").clicked() {
                         *ctx.action = Some(FileTreeAction::Delete(entry.path.clone()));
-                        ui.close_menu();
+                        ui.close();
                     }
                     ui.separator();
                     if ui.button("Copy Path").clicked() {
                         *ctx.action = Some(FileTreeAction::CopyPath(entry.path.clone()));
-                        ui.close_menu();
+                        ui.close();
                     }
                     if ui.button("Reveal in File Manager").clicked() {
                         *ctx.action = Some(FileTreeAction::RevealInExplorer(entry.path.clone()));
-                        ui.close_menu();
+                        ui.close();
                     }
                 });
             } else {
@@ -407,25 +407,25 @@ impl FileTree {
                 resp.context_menu(|ui| {
                     if ui.button("Open").clicked() {
                         *ctx.action = Some(FileTreeAction::OpenFile(entry.path.clone()));
-                        ui.close_menu();
+                        ui.close();
                     }
                     ui.separator();
                     if ui.button("Rename").clicked() {
                         *ctx.rename_state = Some((entry.path.clone(), entry.name.clone()));
-                        ui.close_menu();
+                        ui.close();
                     }
                     if ui.button("Delete File").clicked() {
                         *ctx.action = Some(FileTreeAction::Delete(entry.path.clone()));
-                        ui.close_menu();
+                        ui.close();
                     }
                     ui.separator();
                     if ui.button("Copy Path").clicked() {
                         *ctx.action = Some(FileTreeAction::CopyPath(entry.path.clone()));
-                        ui.close_menu();
+                        ui.close();
                     }
                     if ui.button("Reveal in File Manager").clicked() {
                         *ctx.action = Some(FileTreeAction::RevealInExplorer(entry.path.clone()));
-                        ui.close_menu();
+                        ui.close();
                     }
                 });
             }
@@ -529,6 +529,7 @@ pub fn reveal(path: &std::path::Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_frame::{RunFrame, ShowCtx};
     use std::fs;
     use std::path::Path;
 
@@ -557,8 +558,8 @@ mod tests {
                 ..Default::default()
             };
             let mut result = None;
-            let out = self.ctx.run(raw, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            let out = self.ctx.run_test(raw, |ctx| {
+                egui::CentralPanel::default().show_ctx(ctx, |ui| {
                     result = tree.show(ui);
                 });
             });
@@ -775,8 +776,8 @@ mod tests {
         };
         let mut out = None;
         for _ in 0..2 {
-            out = Some(ctx.run(raw.clone(), |ctx| {
-                egui::SidePanel::left("tree").show(ctx, |ui| {
+            out = Some(ctx.run_test(raw.clone(), |ctx| {
+                egui::Panel::left("tree").show_ctx(ctx, |ui| {
                     t.show(ui);
                 });
             }));

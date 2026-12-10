@@ -2,7 +2,7 @@
 name = "coding-unicorns"
 version = "0.31.1"
 edition = "2021"
-rust-version = "1.89"
+rust-version = "1.95"
 
 [[bin]]
 name = "coding-unicorns"
@@ -13,9 +13,21 @@ members = ["crates/claude"]
 
 [dependencies]
 claude = { path = "crates/claude" }
-eframe = { version = "0.31", features = ["default"] }
-egui = "0.31"
-egui_extras = "0.31"
+# Glow, as before 0.38 (eframe's default is now wgpu): the app is drawn with
+# OpenGL, and `on_exit` gets the glow context. `system_fonts` is left out, the
+# app loads the system font itself (ui::theme::app_fonts).
+eframe = { version = "0.38", default-features = false, features = [
+  "accesskit",
+  "clipboard",
+  "default_fonts",
+  "glow",
+  "links",
+  "wayland",
+  "web_screen_reader",
+  "x11",
+] }
+egui = "0.38"
+egui_extras = "0.38"
 ropey = "1.6"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
@@ -32,9 +44,9 @@ uuid = { version = "1", features = ["v4"] }
 dirs-next = "2"
 libloading = "0.8"
 rfd = "0.15"
-egui-phosphor = "0.9"
+egui-phosphor = "0.15"
 # The look shared by the Unicorns apps: palette, style, title bar, tabs, widgets.
-unicorns-ui = { git = "https://github.com/Ajustor/unicorns-ui", tag = "v0.2.2" }
+unicorns-ui = { git = "https://github.com/Ajustor/unicorns-ui", tag = "v0.3.0" }
 vte = "0.13"
 regex = "1"
 zip = { version = "2", default-features = false, features = ["deflate"] }
@@ -47,7 +59,7 @@ image = { version = "0.25", default-features = false, features = [
   "ico",
   "gif",
 ] }
-egui_commonmark = { version = "0.20", features = ["better_syntax_highlighting"] }
+egui_commonmark = { version = "0.27", features = ["better_syntax_highlighting"] }
 # `platform-verifier`: trust the system's certificates, so HTTPS works behind
 # a proxy or antivirus that re-signs traffic with its own root (installed in
 # the Keychain / Windows store, unknown to the bundled webpki roots).
@@ -59,6 +71,12 @@ self-replace = "1"
 # Outside Windows, git2 needs OpenSSL (libssh2 and HTTPS) and links the build
 # machine's copy otherwise: the macOS binary then required Homebrew's
 # /opt/homebrew/opt/openssl@3. Build OpenSSL and libgit2 into the binary.
+# eframe's default features turned on winit's, which it no longer does without
+# them: `wayland-dlopen` above all, so the Linux binary still starts on a
+# system without libwayland (X11 only).
+[target.'cfg(target_os = "linux")'.dependencies]
+winit = "0.30"
+
 [target.'cfg(not(windows))'.dependencies]
 git2 = { version = "0.20", features = ["vendored-openssl", "vendored-libgit2"] }
 

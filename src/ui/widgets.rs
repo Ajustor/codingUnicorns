@@ -55,7 +55,7 @@ fn choice_dialog(
 ) -> Option<bool> {
     // egui::Modal renders a dimming, input-blocking backdrop, so clicks/keys can't
     // reach the editor or file tree behind it — a real modal, unlike a bare Window.
-    let modal = egui::Modal::new(egui::Id::new(id)).show(ctx, |ui| {
+    let modal = egui::Modal::new(egui::Id::unique(id)).show(ctx, |ui| {
         ui.set_max_width(360.0);
         ui.heading(title);
         ui.add_space(8.0);
@@ -110,7 +110,7 @@ pub fn render_toasts(
     if toasts.is_empty() {
         return false;
     }
-    egui::Area::new(egui::Id::new("toasts"))
+    egui::Area::new(egui::Id::unique("toasts"))
         .order(egui::Order::Foreground)
         .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -48.0])
         .show(ctx, |ui| {
@@ -134,7 +134,7 @@ pub fn render_toasts(
                 // per line.
                 let font = egui::TextStyle::Body.resolve(ui.style());
                 let galley =
-                    ui.fonts(|f| f.layout(t.message.clone(), font, color, TOAST_MAX_WIDTH));
+                    ui.fonts_mut(|f| f.layout(t.message.clone(), font, color, TOAST_MAX_WIDTH));
                 popup_frame(palette, spacing).show(ui, |ui| {
                     ui.add(egui::Label::new(galley).selectable(false));
                 });
@@ -147,6 +147,7 @@ pub fn render_toasts(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_frame::{RunFrame, ShowCtx};
     use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Sense};
     use std::time::{Duration, Instant};
 
@@ -208,7 +209,7 @@ mod tests {
         let mut result = (false, Vec::new());
         for _ in 0..2 {
             let mut any = false;
-            let out = ctx.run(input(vec![]), |ctx| {
+            let out = ctx.run_test(input(vec![]), |ctx| {
                 any = render_toasts(ctx, palette(), Spacing::default(), toasts);
             });
             result = (any, texts(&out));
@@ -235,15 +236,15 @@ mod tests {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
                 ..Default::default()
             };
-            let out = ctx.run(raw, |ctx| {
+            let out = ctx.run_test(raw, |ctx| {
                 let (p, sp) = crate::ui::theme::apply_theme(ctx, &config);
-                egui::SidePanel::left("a")
-                    .exact_width(48.0)
-                    .show(ctx, |_| {});
-                egui::SidePanel::left("b")
-                    .exact_width(180.0)
-                    .show(ctx, |_| {});
-                egui::CentralPanel::default().show(ctx, |_| {});
+                egui::Panel::left("a")
+                    .exact_size(48.0)
+                    .show_ctx(ctx, |_| {});
+                egui::Panel::left("b")
+                    .exact_size(180.0)
+                    .show_ctx(ctx, |_| {});
+                egui::CentralPanel::default().show_ctx(ctx, |_| {});
                 render_toasts(ctx, p, sp, toasts);
             });
             sizes = out
@@ -340,7 +341,7 @@ mod tests {
     impl Dialog {
         fn frame(&self, events: Vec<Event>) -> (Option<bool>, Vec<String>) {
             let mut r = None;
-            let out = self.ctx.run(input(events), |ctx| {
+            let out = self.ctx.run_test(input(events), |ctx| {
                 r = confirm_dialog(ctx, palette(), "Delete file?", "This cannot be undone.");
             });
             (r, texts(&out))
@@ -444,7 +445,7 @@ mod tests {
     #[test]
     fn confirm_dialog_delete_is_drawn_in_the_danger_red() {
         let d = dialog();
-        let out = d.ctx.run(input(vec![]), |ctx| {
+        let out = d.ctx.run_test(input(vec![]), |ctx| {
             confirm_dialog(ctx, palette(), "Delete file?", "This cannot be undone.");
         });
         let mut colors = Vec::new();
@@ -488,8 +489,8 @@ mod tests {
         let ctx = egui::Context::default();
         let mut enters_behind = 0;
         let mut run = |open: bool, events: Vec<Event>| {
-            let _ = ctx.run(input(events), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            let _ = ctx.run_test(input(events), |ctx| {
+                egui::CentralPanel::default().show_ctx(ctx, |ui| {
                     let r = ui.allocate_response(egui::vec2(200.0, 200.0), Sense::click());
                     if ui.memory(|m| m.focused()).is_none() {
                         r.request_focus();
@@ -533,7 +534,7 @@ mod tests {
         // a frame once it is fully shown.
         for _ in 0..30 {
             painted.clear();
-            let out = ctx.run(input(vec![]), |ctx| {
+            let out = ctx.run_test(input(vec![]), |ctx| {
                 action_dialog(ctx, palette(), "t", "Title", "Message", "Open");
             });
             for c in &out.shapes {

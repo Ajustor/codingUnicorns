@@ -54,6 +54,7 @@ pub fn render(
 mod tests {
     use super::*;
     use crate::lsp::client::DocumentSymbol;
+    use crate::test_frame::{RunFrame, ShowCtx};
 
     fn sym(name: &str, line: u32) -> DocumentSymbol {
         DocumentSymbol {
@@ -98,8 +99,8 @@ mod tests {
         cursor_line: u32,
     ) -> Vec<String> {
         let ctx = egui::Context::default();
-        let out = ctx.run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let out = ctx.run_test(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show_ctx(ctx, |ui| {
                 render(ui, palette(), path, workspace, symbols, cursor_line);
             });
         });

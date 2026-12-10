@@ -595,6 +595,7 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_frame::RunFrame;
 
     #[test]
     fn github_token_is_only_written_when_set() {
@@ -681,10 +682,7 @@ mod tests {
     /// evaluate `binding.matches` against its input state.
     fn matches_with(binding: &KeyBinding, key: Option<egui::Key>, mods: egui::Modifiers) -> bool {
         let ctx = egui::Context::default();
-        let mut raw = egui::RawInput {
-            modifiers: mods,
-            ..Default::default()
-        };
+        let mut raw = crate::test_frame::with_modifiers(egui::RawInput::default(), mods);
         if let Some(key) = key {
             raw.events.push(egui::Event::Key {
                 key,
@@ -695,7 +693,7 @@ mod tests {
             });
         }
         let mut out = false;
-        let _ = ctx.run(raw, |ctx| out = ctx.input(|i| binding.matches(i)));
+        let _ = ctx.run_test(raw, |ctx| out = ctx.input(|i| binding.matches(i)));
         out
     }
 

@@ -260,7 +260,7 @@ impl DiffView {
     ) -> Vec<DiffEvent> {
         let font = egui::TextStyle::Monospace.resolve(ui.style());
         let (row_height, char_width) =
-            ui.fonts(|f| (f.row_height(&font) + 4.0, f.glyph_width(&font, '0')));
+            ui.fonts_mut(|f| (f.row_height(&font) + 4.0, f.glyph_width(&font, '0')));
         let layout = self.layout.get_or_insert_with(|| {
             DiffLayout::build(
                 input.files,
@@ -431,7 +431,7 @@ impl DiffView {
                         };
                         let side_tokens =
                             [&tokens[&(file, Side::Left)], &tokens[&(file, Side::Right)]];
-                        let id = ui.id().with(("diff-row", i));
+                        let id = ui.scope_id().with(("diff-row", i));
                         let cell = RowCell {
                             rect,
                             file,
@@ -476,7 +476,7 @@ impl DiffView {
         let painted = output.inner;
         self.viewport = Some(painted.viewport);
         self.top_file = painted.top_file;
-        self.offset = output.state.offset.y;
+        self.offset = output.state.clamped_offset().y;
         self.scroll_shift += painted.shift;
         if let Some(again) = applied {
             if painted.resized_above && self.scroll_retries < MAX_SCROLL_RETRIES {
@@ -541,14 +541,14 @@ fn header(
     rect: Rect,
     file: usize,
     input: &DiffInput<'_>,
-    salt: impl Hash,
+    salt: impl Hash + std::fmt::Debug,
 ) -> Option<DiffEvent> {
     let p = &input.palette;
     let f = &input.files[file];
     // Registered before the contents: the header takes the clicks that would
     // otherwise reach the rows under it (the sticky one covers rows), while
     // its own widgets stay on top.
-    ui.interact(rect, ui.id().with((&salt, "bar")), Sense::CLICK);
+    ui.interact(rect, ui.scope_id().with((&salt, "bar")), Sense::CLICK);
     ui.painter().rect_filled(rect, 0.0, p.surface_raised);
     ui.painter().hline(
         rect.x_range(),
@@ -649,7 +649,7 @@ fn notice(
     file: usize,
     f: &FileDiff,
     p: &Palette,
-    salt: impl Hash,
+    salt: impl Hash + std::fmt::Debug,
 ) -> Option<DiffEvent> {
     let mut child = ui.new_child(
         UiBuilder::new()
@@ -982,7 +982,8 @@ fn side_cell(
         max_bytes: shown,
         syntax: m.syntax(line.kind),
     };
-    let galley = ui.fonts(|f| f.layout_job(line_job(line.text, line.tokens, line.changed, &style)));
+    let galley =
+        ui.fonts_mut(|f| f.layout_job(line_job(line.text, line.tokens, line.changed, &style)));
     let clipped = shown < line.text.len() || left + galley.size().x > rect.right();
     painter.galley(Pos2::new(left, y - galley.size().y / 2.0), galley, p.text);
     if clipped {
@@ -1121,7 +1122,7 @@ fn paint_thread(
     thread: &ReviewThread,
     p: &Palette,
     md_cache: &mut CommonMarkCache,
-    salt: impl Hash,
+    salt: impl Hash + std::fmt::Debug,
 ) -> f32 {
     let ThreadCell {
         top_left,
@@ -1182,6 +1183,8 @@ mod tests {
     use super::*;
     use crate::git::compare::{binary_file, text_file};
     use crate::github::api::thread;
+    use crate::test_frame::{RunFrame, ShowCtx};
+    use egui::epaint::text::ByteRangeExt as _;
     use std::collections::HashMap;
 
     /// Background behind the text of the test lines: a light one, where the
@@ -1206,7 +1209,7 @@ mod tests {
             .iter()
             .map(|s| {
                 (
-                    &job.text[s.byte_range.clone()],
+                    &job.text[s.byte_range.as_usize()],
                     s.format.background == strong,
                 )
             })
@@ -1572,8 +1575,8 @@ mod tests {
             };
             let mut shown = Vec::new();
             let md = &mut self.md;
-            let out = self.ctx.run(raw, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            let out = self.ctx.run_test(raw, |ctx| {
+                egui::CentralPanel::default().show_ctx(ctx, |ui| {
                     shown = view.show(ui, input, md);
                 });
             });

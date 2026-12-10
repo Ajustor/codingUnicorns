@@ -3,9 +3,7 @@ use crate::app::CodingUnicorns;
 use crate::terminal::Terminal;
 use crate::ui::run_panel::RunPanelAction;
 use crate::ui::statusbar::LspStatus;
-use egui::{
-    Align, CentralPanel, Color32, Context, Layout, RichText, SidePanel, Stroke, TopBottomPanel,
-};
+use egui::{Align, CentralPanel, Color32, Layout, Panel, RichText, Stroke};
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum SidebarTab {
@@ -40,7 +38,7 @@ fn pane_tabs(
         })
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            tabs.show(ui, egui::Id::new("editor_tabs").with(pane), p, trailing)
+            tabs.show(ui, egui::Id::unique("editor_tabs").with(pane), p, trailing)
         })
         .inner
 }
@@ -87,7 +85,8 @@ fn activity_button(
     response
 }
 
-pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
+pub fn render(app: &mut CodingUnicorns, ui: &mut egui::Ui) {
+    let ctx = &ui.ctx().clone();
     let (palette, spacing) = crate::ui::theme::apply_theme(ctx, &app.config);
     app.palette = palette;
     app.spacing = spacing;
@@ -197,16 +196,16 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
     }
 
-    crate::ui::title_bar::show(app, ctx);
+    crate::ui::title_bar::show(app, ui);
 
-    let status = TopBottomPanel::bottom("status_bar")
-        .exact_height(22.0)
+    let status = Panel::bottom("status_bar")
+        .exact_size(22.0)
         .frame(
             egui::Frame::new()
                 .fill(app.palette.ui.night_deep)
                 .inner_margin(egui::Margin::symmetric(8, 2)),
         )
-        .show(ctx, |ui| {
+        .show(ui, |ui| {
             let lsp_status = {
                 let ext = app
                     .editor
@@ -242,17 +241,17 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
     app.tour.anchors.status_bar = Some(status.response.rect);
 
     if app.show_terminal {
-        let panel_response = TopBottomPanel::bottom("terminal_panel")
+        let panel_response = Panel::bottom("terminal_panel")
             .resizable(true)
-            .min_height(80.0)
-            .default_height(app.terminal_height)
+            .min_size(80.0)
+            .default_size(app.terminal_height)
             .frame(
                 egui::Frame::new()
                     .fill(app.palette.bg)
                     .inner_margin(egui::Margin::ZERO),
             )
             .show_separator_line(false)
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
 
                 // Tab bar — one tab per terminal instance
@@ -399,8 +398,8 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
     {
         let p = app.palette.ui;
 
-        let activity = SidePanel::left("activity_bar")
-            .exact_width(48.0)
+        let activity = Panel::left("activity_bar")
+            .exact_size(48.0)
             .resizable(false)
             .frame(
                 egui::Frame::new()
@@ -408,7 +407,7 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                     .inner_margin(egui::Margin::ZERO),
             )
             .show_separator_line(false)
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
 
                 struct ActivityItem {
@@ -516,12 +515,12 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
     }
 
     if app.show_sidebar {
-        let sidebar = SidePanel::left("sidebar")
-            .frame(egui::Frame::side_top_panel(&ctx.style()).fill(app.palette.ui.side))
+        let sidebar = Panel::left("sidebar")
+            .frame(egui::Frame::side_top_panel(&ctx.global_style()).fill(app.palette.ui.side))
             .resizable(true)
-            .min_width(150.0)
-            .default_width(app.sidebar_width)
-            .show(ctx, |ui| {
+            .min_size(150.0)
+            .default_size(app.sidebar_width)
+            .show(ui, |ui| {
                 let section_title = match &app.sidebar_tab {
                     SidebarTab::Explorer => "EXPLORER".to_string(),
                     SidebarTab::Search => "SEARCH".to_string(),
@@ -794,11 +793,11 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
 
     // Problems panel (bottom, Ctrl+Shift+M)
     if app.problems_panel.open {
-        let target = TopBottomPanel::bottom("problems_panel")
+        let target = Panel::bottom("problems_panel")
             .resizable(true)
-            .min_height(80.0)
-            .default_height(180.0)
-            .show(ctx, |ui| {
+            .min_size(80.0)
+            .default_size(180.0)
+            .show(ui, |ui| {
                 app.problems_panel
                     .show(ui, app.workspace_path.as_deref(), app.palette)
             })
@@ -810,11 +809,11 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
 
     // References panel (bottom)
     if app.show_references {
-        TopBottomPanel::bottom("references_panel")
+        Panel::bottom("references_panel")
             .resizable(true)
-            .min_height(80.0)
-            .default_height(150.0)
-            .show(ctx, |ui| {
+            .min_size(80.0)
+            .default_size(150.0)
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(format!("REFERENCES ({})", app.references_result.len()))
@@ -848,11 +847,11 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
     }
 
     if app.show_claude {
-        egui::SidePanel::right("claude_panel")
+        egui::Panel::right("claude_panel")
             .resizable(true)
-            .default_width(360.0)
-            .min_width(260.0)
-            .show(ctx, |ui| {
+            .default_size(360.0)
+            .min_size(260.0)
+            .show(ui, |ui| {
                 let pending = app.claude_pending.as_ref();
                 let account = app.claude_account.as_deref();
                 let action = app
@@ -918,11 +917,11 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
             })
             .unwrap_or(false);
     if md_preview {
-        SidePanel::right("md_preview")
+        Panel::right("md_preview")
             .resizable(true)
-            .default_width(440.0)
-            .min_width(240.0)
-            .show(ctx, |ui| {
+            .default_size(440.0)
+            .min_size(240.0)
+            .show(ui, |ui| {
                 let md = app.editor.buffer.to_string();
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
@@ -939,7 +938,7 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                 .fill(app.palette.bg)
                 .inner_margin(egui::Margin::ZERO),
         )
-        .show(ctx, |ui| {
+        .show(ui, |ui| {
             // Remove default item spacing to avoid gaps between tab bar and editor
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
 
@@ -1035,7 +1034,7 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                 // Click to focus left pane
                 let left_sense = left_ui.interact(
                     left_rect,
-                    left_ui.id().with("left_focus"),
+                    left_ui.scope_id().with("left_focus"),
                     egui::Sense::click(),
                 );
                 if left_sense.clicked() {
@@ -1144,7 +1143,7 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                 // Click to focus right pane
                 let right_sense = right_ui.interact(
                     right_rect,
-                    right_ui.id().with("right_focus"),
+                    right_ui.scope_id().with("right_focus"),
                     egui::Sense::click(),
                 );
                 if right_sense.clicked() {
@@ -1214,7 +1213,7 @@ pub fn render(app: &mut CodingUnicorns, ctx: &Context) {
                 // wins the pointer over their edges.
                 let bar = ui.interact(
                     sep_rect.expand2(egui::vec2(3.0, 0.0)),
-                    ui.id().with("split_bar"),
+                    ui.scope_id().with("split_bar"),
                     egui::Sense::click_and_drag(),
                 );
                 if bar.hovered() || bar.dragged() {
@@ -1559,6 +1558,7 @@ fn dragged_split_ratio(ratio: f32, dx: f32, width: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use crate::test_frame::{RunFrame, ShowCtx};
     use egui::{Event, Pos2, Rect};
 
     #[test]
@@ -1589,11 +1589,11 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            ctx.run(raw, |ctx| {
-                egui::SidePanel::left("activity_bar")
-                    .exact_width(48.0)
+            ctx.run_test(raw, |ctx| {
+                egui::Panel::left("activity_bar")
+                    .exact_size(48.0)
                     .frame(egui::Frame::new().fill(p.side))
-                    .show(ctx, |ui| {
+                    .show_ctx(ctx, |ui| {
                         super::activity_button(ui, "x", "tip", false, &p);
                     });
             })
@@ -1658,9 +1658,13 @@ mod tests {
         fn new() -> Self {
             let ctx = egui::Context::default();
             ctx.set_fonts(crate::ui::theme::app_fonts());
+            let config = crate::config::Config::default();
+            // Before the first frame, as `main` does: a frame draws with the
+            // style it starts with.
+            crate::ui::theme::apply_theme(&ctx, &config);
             Self {
                 ctx,
-                config: crate::config::Config::default(),
+                config,
                 texts: vec![],
             }
         }
@@ -1675,22 +1679,22 @@ mod tests {
             };
             let config = &self.config;
             let mut width = 0.0;
-            let out = self.ctx.run(raw, |ctx| {
+            let out = self.ctx.run_test(raw, |ctx| {
                 crate::ui::theme::apply_theme(ctx, config);
                 // Same panels as `render`.
-                egui::SidePanel::left("activity_bar")
-                    .exact_width(48.0)
+                egui::Panel::left("activity_bar")
+                    .exact_size(48.0)
                     .resizable(false)
-                    .show(ctx, |_| {});
-                width = egui::SidePanel::left("sidebar")
+                    .show_ctx(ctx, |_| {});
+                width = egui::Panel::left("sidebar")
                     .resizable(true)
-                    .min_width(150.0)
-                    .default_width(Self::WIDTH)
-                    .show(ctx, |ui| content(ui))
+                    .min_size(150.0)
+                    .default_size(Self::WIDTH)
+                    .show_ctx(ctx, |ui| content(ui))
                     .response
                     .rect
                     .width();
-                egui::CentralPanel::default().show(ctx, |_| {});
+                egui::CentralPanel::default().show_ctx(ctx, |_| {});
             });
             self.texts.clear();
             for clipped in &out.shapes {
