@@ -422,88 +422,101 @@ impl CsvView {
         let mut clicked = None;
         let mut sort_click = None;
 
-        let mut table = TableBuilder::new(ui)
-            .id_salt("csv_table")
-            .striped(true)
-            .resizable(true)
-            .sense(egui::Sense::click())
-            .cell_layout(Layout::left_to_right(Align::Center))
+        // Wider than the panel, the table scrolls: its width must not
+        // become the panel's (egui keeps a panel as wide as what it holds,
+        // which then filled the window and could no longer be resized).
+        egui::ScrollArea::horizontal()
+            .id_salt("csv_table_scroll")
             .auto_shrink([false, false])
-            // Row numbers.
-            .column(Column::auto().at_least(28.0).resizable(false));
-        for &w in &self.widths {
-            table = table.column(Column::initial(w).at_least(40.0).clip(true));
-        }
-        table
-            .header(row_height + 2.0, |mut header| {
-                header.col(|ui| {
-                    ui.label(RichText::new("#").small().color(palette.text_muted));
-                });
-                for c in 0..self.columns {
-                    header.col(|ui| {
-                        let name = head
-                            .and_then(|h| h.fields.get(c))
-                            .map(|f| f.trim().to_string())
-                            .filter(|f| !f.is_empty())
-                            .unwrap_or_else(|| format!("Column {}", c + 1));
-                        let arrow = match self.sort {
-                            Some(Sort::Ascending(s)) if s == c => " ▲",
-                            Some(Sort::Descending(s)) if s == c => " ▼",
-                            _ => "",
-                        };
-                        let label = RichText::new(format!("{name}{arrow}")).strong();
-                        let response = ui
-                            .add(egui::Button::new(label).frame(false).truncate())
-                            .on_hover_text(format!("{name}\nClick to sort"));
-                        if response.clicked() {
-                            sort_click = Some(c);
-                        }
-                    });
+            .show(ui, |ui| {
+                let mut table = TableBuilder::new(ui)
+                    .id_salt("csv_table")
+                    .striped(true)
+                    .resizable(true)
+                    .sense(egui::Sense::click())
+                    .cell_layout(Layout::left_to_right(Align::Center))
+                    .auto_shrink([false, false])
+                    // Row numbers.
+                    .column(Column::auto().at_least(28.0).resizable(false));
+                for &w in &self.widths {
+                    table = table.column(Column::initial(w).at_least(40.0).clip(true));
                 }
-            })
-            .body(|body_ui| {
-                body_ui.rows(row_height, self.order.len(), |mut row| {
-                    let i = self.order[row.index()];
-                    let record = &body[i];
-                    // The number of the record in the file (the header is 1).
-                    let number = i + 1 + usize::from(head.is_some());
-                    row.col(|ui| {
-                        ui.label(
-                            RichText::new(number.to_string())
-                                .small()
-                                .color(palette.text_muted),
-                        );
-                    });
-                    for c in 0..self.columns {
-                        let field = record.fields.get(c).map(String::as_str).unwrap_or("");
-                        let (_, response) = row.col(|ui| {
-                            // One line per cell: the rest shows on hover.
-                            let mut lines = field.lines();
-                            let first = lines.next().unwrap_or("");
-                            let text = if lines.next().is_some() {
-                                format!("{first} …")
-                            } else {
-                                first.to_string()
-                            };
-                            let label = egui::Label::new(text).truncate().selectable(false);
-                            if self.numeric.get(c) == Some(&true) {
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    ui.add(label);
+                table
+                    .header(row_height + 2.0, |mut header| {
+                        header.col(|ui| {
+                            ui.label(RichText::new("#").small().color(palette.text_muted));
+                        });
+                        for c in 0..self.columns {
+                            header.col(|ui| {
+                                let name = head
+                                    .and_then(|h| h.fields.get(c))
+                                    .map(|f| f.trim().to_string())
+                                    .filter(|f| !f.is_empty())
+                                    .unwrap_or_else(|| format!("Column {}", c + 1));
+                                let arrow = match self.sort {
+                                    Some(Sort::Ascending(s)) if s == c => " ▲",
+                                    Some(Sort::Descending(s)) if s == c => " ▼",
+                                    _ => "",
+                                };
+                                let label = RichText::new(format!("{name}{arrow}")).strong();
+                                let response = ui
+                                    .add(egui::Button::new(label).frame(false).truncate())
+                                    .on_hover_text(format!("{name}\nClick to sort"));
+                                if response.clicked() {
+                                    sort_click = Some(c);
+                                }
+                            });
+                        }
+                    })
+                    .body(|body_ui| {
+                        body_ui.rows(row_height, self.order.len(), |mut row| {
+                            let i = self.order[row.index()];
+                            let record = &body[i];
+                            // The number of the record in the file (the header is 1).
+                            let number = i + 1 + usize::from(head.is_some());
+                            row.col(|ui| {
+                                ui.label(
+                                    RichText::new(number.to_string())
+                                        .small()
+                                        .color(palette.text_muted),
+                                );
+                            });
+                            for c in 0..self.columns {
+                                let field = record.fields.get(c).map(String::as_str).unwrap_or("");
+                                let (_, response) = row.col(|ui| {
+                                    // One line per cell: the rest shows on hover.
+                                    let mut lines = field.lines();
+                                    let first = lines.next().unwrap_or("");
+                                    let text = if lines.next().is_some() {
+                                        format!("{first} …")
+                                    } else {
+                                        first.to_string()
+                                    };
+                                    let label = egui::Label::new(text).truncate().selectable(false);
+                                    if self.numeric.get(c) == Some(&true) {
+                                        ui.with_layout(
+                                            Layout::right_to_left(Align::Center),
+                                            |ui| {
+                                                ui.add(label);
+                                            },
+                                        );
+                                    } else {
+                                        ui.add(label);
+                                    }
                                 });
-                            } else {
-                                ui.add(label);
+                                let response = if field.chars().count() > 24 || field.contains('\n')
+                                {
+                                    response.on_hover_text(field)
+                                } else {
+                                    response
+                                };
+                                if response.clicked() {
+                                    clicked =
+                                        record.starts.get(c).or(record.starts.first()).copied();
+                                }
                             }
                         });
-                        let response = if field.chars().count() > 24 || field.contains('\n') {
-                            response.on_hover_text(field)
-                        } else {
-                            response
-                        };
-                        if response.clicked() {
-                            clicked = record.starts.get(c).or(record.starts.first()).copied();
-                        }
-                    }
-                });
+                    });
             });
 
         if let Some(c) = sort_click {
@@ -815,5 +828,100 @@ mod tests {
             Sort::cycle(Some(Sort::Descending(1)), 0),
             Some(Sort::Ascending(0))
         );
+    }
+}
+
+#[cfg(test)]
+mod panel_tests {
+    use super::*;
+    use crate::test_frame::RunFrame;
+
+    /// The CSV view in a resizable right panel of a 1200pt window, beside
+    /// an editor; one frame with `events`, the panel's outer width.
+    struct PanelHarness {
+        ctx: egui::Context,
+        view: CsvView,
+        time: f64,
+    }
+
+    impl PanelHarness {
+        fn frame(&mut self, events: Vec<egui::Event>) -> f32 {
+            self.time += 0.1;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1200.0, 700.0),
+                )),
+                time: Some(self.time),
+                events,
+                ..Default::default()
+            };
+            let palette =
+                crate::ui::theme::Palette::from_ui(unicorns_ui::Palette::family(egui::Theme::Dark));
+            let view = &mut self.view;
+            let mut width = 0.0;
+            self.ctx.run_test(input, |ctx| {
+                ctx.root_ui(|root| {
+                    egui::Panel::right("csv_preview")
+                        .resizable(true)
+                        .default_size(600.0)
+                        .min_size(280.0)
+                        .frame(egui::Frame::new())
+                        .show(root, |ui| {
+                            width = ui.max_rect().width();
+                            view.show(ui, &palette);
+                        });
+                    egui::CentralPanel::default().show(root, |ui| ui.label("editor"));
+                });
+            });
+            width
+        }
+
+        /// Drags the panel's edge from `from` to `to` (x).
+        fn drag(&mut self, from: f32, to: f32) -> f32 {
+            let at = |x: f32| egui::pos2(x, 300.0);
+            let button = |x: f32, pressed| egui::Event::PointerButton {
+                pos: at(x),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            self.frame(vec![egui::Event::PointerMoved(at(from))]);
+            self.frame(vec![button(from, true)]);
+            let steps = 5;
+            for i in 1..=steps {
+                let x = from + (to - from) * i as f32 / steps as f32;
+                self.frame(vec![egui::Event::PointerMoved(at(x))]);
+            }
+            self.frame(vec![button(to, false)]);
+            self.frame(vec![])
+        }
+    }
+
+    #[test]
+    fn a_table_wider_than_its_panel_scrolls_and_the_panel_still_resizes() {
+        let mut text = String::from("id,name,email,city,country,phone,company,job,notes,amount\n");
+        for i in 0..100 {
+            text.push_str(&format!(
+                "{i},Name {i},user{i}@example.com,Some City,France,+33 6 00 00 {i},\
+                 Company {i},Software engineer,Some rather long notes on row {i},{i}.50\n"
+            ));
+        }
+        let mut view = CsvView::default();
+        view.update(Path::new("wide.csv"), 0, text.len(), || text.clone());
+        let mut h = PanelHarness {
+            ctx: egui::Context::default(),
+            view,
+            time: 0.0,
+        };
+        // Within the panel's 1pt separator.
+        let near = |got: f32, want: f32, what: &str| {
+            assert!((got - want).abs() <= 1.0, "{what}: {got}, not {want}");
+        };
+        for _ in 0..3 {
+            near(h.frame(vec![]), 600.0, "the table does not widen it");
+        }
+        near(h.drag(600.0, 400.0), 800.0, "wider");
+        near(h.drag(400.0, 700.0), 500.0, "narrower");
     }
 }
