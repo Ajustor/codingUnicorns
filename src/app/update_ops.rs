@@ -2,7 +2,7 @@ use super::CodingUnicorns;
 use crate::updater::{UpdateEvent, UpdateState, Updater};
 
 /// Minimum width of the update dialog.
-const UPDATE_DIALOG_WIDTH: f32 = 380.0;
+const UPDATE_DIALOG_WIDTH: f32 = 440.0;
 
 impl CodingUnicorns {
     /// Poll the background updater and show the update dialog when relevant.
@@ -36,14 +36,18 @@ impl CodingUnicorns {
         // Escape or a click beside it only hides it: no choice is made for
         // the user (Later would also install on quit). Nothing has the focus
         // either: an Enter typed at startup must not install.
+        let subtitle = format!(
+            "Coding Unicorns v{} · you have v{}",
+            info.version,
+            Updater::current_version()
+        );
         let dialog = unicorns_ui::Dialog::new("update_dialog", "Update available")
+            .icon(egui_phosphor::regular::ARROW_CIRCLE_UP)
+            .subtitle(&subtitle)
+            // It announces rather than asks: browsingUnicorns' update look.
+            .banner()
             .width(UPDATE_DIALOG_WIDTH)
             .show(ctx, |ui| {
-                ui.label(format!(
-                    "Coding Unicorns v{} is available (you have v{}).",
-                    info.version,
-                    Updater::current_version()
-                ));
                 if !info.notes.trim().is_empty() {
                     ui.add_space(6.0);
                     egui::ScrollArea::vertical()

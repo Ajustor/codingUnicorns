@@ -25,9 +25,14 @@ pub fn confirm_dialog(
     title: &str,
     message: &str,
 ) -> Option<bool> {
-    unicorns_ui::dialog::confirm(ctx, "confirm_modal", title, message, |ui| {
-        unicorns_ui::kit::danger_button(ui, "Delete", true)
-    })
+    choice_dialog(
+        ctx,
+        "confirm_modal",
+        egui_phosphor::regular::TRASH,
+        title,
+        message,
+        |ui| unicorns_ui::kit::danger_button(ui, "Delete", true),
+    )
 }
 
 /// Like [`confirm_dialog`], for a non-destructive action named `action`.
@@ -39,9 +44,51 @@ pub fn action_dialog(
     message: &str,
     action: &str,
 ) -> Option<bool> {
-    unicorns_ui::dialog::confirm(ctx, id, title, message, |ui| {
-        unicorns_ui::kit::primary_button(ui, action, true)
-    })
+    choice_dialog(
+        ctx,
+        id,
+        egui_phosphor::regular::QUESTION,
+        title,
+        message,
+        |ui| unicorns_ui::kit::primary_button(ui, action, true),
+    )
+}
+
+/// A unicorns-ui dialog with `icon`, `message`, Cancel and the button
+/// `confirm` draws (focused, so Enter confirms): `Some(true)` /
+/// `Some(false)` once chosen (Escape and the backdrop cancel), `None` while
+/// open.
+fn choice_dialog(
+    ctx: &egui::Context,
+    id: &str,
+    icon: &str,
+    title: &str,
+    message: &str,
+    confirm: impl FnOnce(&mut egui::Ui) -> egui::Response,
+) -> Option<bool> {
+    let response = unicorns_ui::Dialog::new(id, title)
+        .icon(icon)
+        .show(ctx, |ui| {
+            ui.label(message);
+            unicorns_ui::dialog::buttons(ui, |ui| {
+                let confirm = confirm(ui);
+                let cancel = ui.button("Cancel");
+                if !cancel.has_focus() && !confirm.has_focus() {
+                    confirm.request_focus();
+                }
+                if cancel.clicked() {
+                    Some(false)
+                } else if confirm.clicked() {
+                    Some(true)
+                } else {
+                    None
+                }
+            })
+        });
+    match response.inner {
+        None if response.dismissed => Some(false),
+        choice => choice,
+    }
 }
 
 pub struct Toast {

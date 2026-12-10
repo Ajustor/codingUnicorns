@@ -680,30 +680,14 @@ fn confirm_dialog(
     question: &str,
     palette: Palette,
 ) -> Option<bool> {
-    let mut answer = None;
-    egui::Window::new("Confirm")
-        .id(egui::Id::unique(("ext-ui-confirm", panel_id)))
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-        .show(ctx, |ui| {
-            ui.label(egui::RichText::new(question).color(palette.text));
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if ui.button("Cancel").clicked() {
-                    answer = Some(false);
-                }
-                let ok = egui::Button::new(egui::RichText::new("Confirm").color(palette.on_accent))
-                    .fill(palette.accent);
-                if ui.add(ok).clicked() {
-                    answer = Some(true);
-                }
-            });
-        });
-    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-        answer = Some(false);
-    }
-    answer
+    crate::ui::widgets::action_dialog(
+        ctx,
+        palette,
+        &format!("ext-ui-confirm-{panel_id}"),
+        "Confirm",
+        question,
+        "Confirm",
+    )
 }
 
 #[cfg(test)]

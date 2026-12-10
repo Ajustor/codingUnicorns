@@ -204,10 +204,9 @@ impl ExtensionsPanel {
         let mut choice: Option<bool> = None; // Some(remove_deps)
         let mut cancel = false;
 
-        egui::Window::new("Uninstall module")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        let dialog = unicorns_ui::Dialog::new("uninstall_module", "Uninstall module")
+            .icon(egui_phosphor::regular::PACKAGE)
+            .subtitle(&prompt.name)
             .show(ctx, |ui| {
                 ui.label(
                     egui::RichText::new(format!("Uninstall \"{}\"?", prompt.name))
@@ -215,27 +214,17 @@ impl ExtensionsPanel {
                         .color(text(ui)),
                 );
                 ui.add_space(4.0);
-
                 if prompt.deps.is_empty() {
                     ui.label(
                         egui::RichText::new("This removes the module from the editor.")
                             .size(12.0)
                             .color(weak(ui)),
                     );
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Cancel").clicked() {
-                            cancel = true;
-                        }
-                        if ui
-                            .add(filled_button(
-                                egui::RichText::new("Uninstall"),
-                                egui::Color32::from_rgb(200, 60, 60),
-                            ))
-                            .clicked()
-                        {
+                    unicorns_ui::dialog::buttons(ui, |ui| {
+                        if unicorns_ui::kit::danger_button(ui, "Uninstall", true).clicked() {
                             choice = Some(false);
                         }
+                        cancel = ui.button("Cancel").clicked();
                     });
                 } else {
                     ui.label(
@@ -259,28 +248,21 @@ impl ExtensionsPanel {
                             .size(12.0)
                             .color(weak(ui)),
                     );
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Cancel").clicked() {
-                            cancel = true;
-                        }
-                        if ui.button("Module only").clicked() {
-                            choice = Some(false);
-                        }
-                        if ui
-                            .add(filled_button(
-                                egui::RichText::new("Module + dependencies"),
-                                egui::Color32::from_rgb(200, 60, 60),
-                            ))
+                    unicorns_ui::dialog::buttons(ui, |ui| {
+                        if unicorns_ui::kit::danger_button(ui, "Module + dependencies", true)
                             .clicked()
                         {
                             choice = Some(true);
                         }
+                        if ui.button("Module only").clicked() {
+                            choice = Some(false);
+                        }
+                        cancel = ui.button("Cancel").clicked();
                     });
                 }
             });
 
-        if cancel {
+        if cancel || (choice.is_none() && dialog.dismissed) {
             self.uninstall_prompt = None;
         } else if let Some(remove_deps) = choice {
             if let Some(p) = self.uninstall_prompt.take() {
@@ -1124,19 +1106,12 @@ impl ExtensionsPanel {
         let mut do_install = false;
         let mut do_close = false;
 
-        egui::Window::new("Select Modules to Install")
-            .collapsible(false)
-            .resizable(true)
-            .default_width(450.0)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        let source = self.picker_source_path.clone();
+        let dialog = unicorns_ui::Dialog::new("module_picker", "Install modules")
+            .icon(egui_phosphor::regular::PACKAGE)
+            .subtitle(&source)
+            .width(480.0)
             .show(ctx, |ui| {
-                ui.label(
-                    egui::RichText::new(&self.picker_source_path)
-                        .size(11.0)
-                        .color(weak(ui)),
-                );
-                ui.add_space(6.0);
-
                 // Select all / Deselect all
                 ui.horizontal(|ui| {
                     if ui.small_button("Select all").clicked() {
@@ -1221,29 +1196,15 @@ impl ExtensionsPanel {
                         }
                     });
 
-                ui.add_space(8.0);
-                ui.separator();
-                ui.add_space(4.0);
-
                 // Action buttons
-                ui.horizontal(|ui| {
-                    let any_selected = self.picker_entries.iter().any(|e| e.selected);
+                unicorns_ui::dialog::buttons(ui, |ui| {
                     let selected = self.picker_entries.iter().filter(|e| e.selected).count();
                     let label = if selected == 0 {
                         "Install".to_string()
                     } else {
                         format!("Install ({selected})")
                     };
-                    if ui
-                        .add_enabled(
-                            any_selected,
-                            filled_button(
-                                egui::RichText::new(label),
-                                egui::Color32::from_rgb(0, 140, 80),
-                            ),
-                        )
-                        .clicked()
-                    {
+                    if unicorns_ui::kit::primary_button(ui, label, selected > 0).clicked() {
                         do_install = true;
                     }
                     if ui.button("Cancel").clicked() {
@@ -1251,6 +1212,7 @@ impl ExtensionsPanel {
                     }
                 });
             });
+        do_close |= !do_install && dialog.dismissed;
 
         if do_install {
             let selected: Vec<String> = self
