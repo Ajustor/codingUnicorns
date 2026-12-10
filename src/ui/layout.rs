@@ -931,6 +931,34 @@ pub fn render(app: &mut CodingUnicorns, ui: &mut egui::Ui) {
             });
     }
 
+    // CSV preview: the file as a table, as wide as the source by default.
+    // A click on a cell puts the cursor on it in the source.
+    let csv_path = app
+        .editor
+        .current_path
+        .clone()
+        .filter(|p| app.show_md_preview && crate::ui::csv_view::is_csv(Some(p)));
+    if let Some(path) = csv_path {
+        let half = (ui.available_width() * 0.5).max(320.0);
+        Panel::right("csv_preview")
+            .resizable(true)
+            .default_size(half)
+            .min_size(280.0)
+            .frame(egui::Frame::new().fill(app.palette.bg))
+            .show(ui, |ui| {
+                let buffer = &app.editor.buffer;
+                app.csv_view
+                    .update(&path, app.editor.content_version, buffer.rope_len(), || {
+                        buffer.to_string()
+                    });
+                if let Some(pos) = app.csv_view.show(ui, &app.palette) {
+                    app.editor.cursor.clear_selection();
+                    app.editor.cursor.set_position(pos.line, pos.col);
+                    app.editor.scroll_to_cursor = true;
+                }
+            });
+    }
+
     // Use a zero-margin frame so there's no gap/padding around the editor area
     let central = CentralPanel::default()
         .frame(
