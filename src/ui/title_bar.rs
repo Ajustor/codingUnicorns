@@ -41,7 +41,8 @@ pub fn show(app: &mut CodingUnicorns, ui: &mut egui::Ui) {
     let recent = app.config.recent_workspaces.clone();
     let project = project_name(app.workspace_path.as_deref());
     let branch = app.git_status.branch.clone();
-    let can_preview = is_markdown(app.editor.current_path.as_deref());
+    let current = app.editor.current_path.as_deref();
+    let can_preview = is_markdown(current) || crate::ui::csv_view::is_csv(current);
     let preview_on = app.show_md_preview;
     let mut actions = Vec::new();
     let mut open_git = false;
@@ -180,7 +181,7 @@ fn view_menu(ui: &mut egui::Ui, actions: &mut Vec<MenuAction>) {
     );
     item(
         ui,
-        &label("Markdown Preview  Ctrl+Shift+V"),
+        &label("Preview           Ctrl+Shift+V"),
         MenuAction::ToggleMarkdownPreview,
         actions,
     );
@@ -231,7 +232,7 @@ pub fn is_markdown(path: Option<&Path>) -> bool {
         })
 }
 
-/// The Markdown preview toggle on the chrome of `p`, lit when on. True
+/// The preview toggle (Markdown, CSV) on the chrome of `p`, lit when on. True
 /// when clicked.
 fn preview_toggle(ui: &mut egui::Ui, on: bool, p: &unicorns_ui::Palette) -> bool {
     let color = if on {
@@ -241,7 +242,7 @@ fn preview_toggle(ui: &mut egui::Ui, on: bool, p: &unicorns_ui::Palette) -> bool
     };
     ui.add(egui::Button::new(egui::RichText::new("👁 Preview").small().color(color)).frame(false))
         .on_hover_text(crate::keybinds::platform_label(
-            "Toggle Markdown preview (Ctrl+Shift+V)",
+            "Toggle preview (Ctrl+Shift+V)",
         ))
         .clicked()
 }
@@ -397,7 +398,7 @@ mod tests {
             ),
             (
                 "View",
-                label("Markdown Preview  Ctrl+Shift+V"),
+                label("Preview           Ctrl+Shift+V"),
                 MenuAction::ToggleMarkdownPreview,
             ),
             ("View", label("Settings   Ctrl+,"), MenuAction::Settings),

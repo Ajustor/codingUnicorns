@@ -1,4 +1,5 @@
 pub mod breadcrumbs;
+pub mod csv_view;
 pub mod debugger;
 pub mod diff_layout;
 pub mod diff_view;

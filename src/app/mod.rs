@@ -101,9 +101,11 @@ pub struct CodingUnicorns {
     pub claude_account: Option<String>,
     /// In-flight account fetch (background `claude auth status`).
     pub claude_account_rx: Option<std::sync::mpsc::Receiver<String>>,
-    /// Markdown preview (source | rendered split) toggle + render cache.
+    /// Preview (source | rendered split) toggle, for Markdown and CSV, the
+    /// Markdown render cache and the CSV table's state.
     pub show_md_preview: bool,
     pub md_cache: egui_commonmark::CommonMarkCache,
+    pub csv_view: crate::ui::csv_view::CsvView,
     pub show_sidebar: bool,
     pub sidebar_width: f32,
     pub terminal_height: f32,
@@ -281,7 +283,7 @@ impl CodingUnicorns {
                 (
                     "toggle_md_preview",
                     Chord::ctrl_shift(egui::Key::V),
-                    "Toggle Markdown preview",
+                    "Toggle preview (Markdown, CSV)",
                 ),
                 (
                     "toggle_problems",
@@ -344,6 +346,7 @@ impl CodingUnicorns {
             claude_account_rx: None,
             show_md_preview: false,
             md_cache: egui_commonmark::CommonMarkCache::default(),
+            csv_view: Default::default(),
             show_sidebar: true,
             sidebar_width: 220.0,
             terminal_height: initial_terminal_height,
