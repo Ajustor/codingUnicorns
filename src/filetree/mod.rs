@@ -94,7 +94,7 @@ impl GitMarks {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum FileTreeAction {
     OpenFile(PathBuf),
     NewFile(PathBuf),        // parent dir
@@ -314,14 +314,30 @@ impl FileTree {
 
             if is_renaming {
                 if let Some((_, ref mut new_name)) = ctx.rename_state {
-                    let resp = ui.add(egui::TextEdit::singleline(new_name).desired_width(150.0));
-                    resp.request_focus();
-                    if resp.lost_focus() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    let stem = stem_chars(new_name);
+                    let mut output = egui::TextEdit::singleline(new_name)
+                        .desired_width(150.0)
+                        .show(ui);
+                    let resp = output.response.clone();
+                    if !resp.has_focus() && !resp.lost_focus() {
+                        // Its first frame: focused, the name selected but its
+                        // extension, so typing replaces it.
+                        resp.request_focus();
+                        output
+                            .state
+                            .cursor
+                            .set_char_range(Some(egui::text::CCursorRange::two(
+                                egui::text::CCursor::new(0),
+                                egui::text::CCursor::new(stem),
+                            )));
+                        output.state.store(ui.ctx(), resp.id);
+                    }
+                    // Escape first: it also takes the focus away.
+                    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        *ctx.rename_state = None;
+                    } else if resp.lost_focus() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                         let new_n = new_name.clone();
                         *ctx.action = Some(FileTreeAction::Rename(entry.path.clone(), new_n));
-                        *ctx.rename_state = None;
-                    }
-                    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                         *ctx.rename_state = None;
                     }
                 }
@@ -523,6 +539,16 @@ pub fn reveal(path: &std::path::Path) -> std::io::Result<()> {
             .arg(folder)
             .spawn()
             .map(|_| ())
+    }
+}
+
+/// How many characters of `name` an inline rename starts with selected:
+/// all but the extension (`main` of `main.rs`); all of a name without one
+/// or of a dotfile (`.gitignore`).
+fn stem_chars(name: &str) -> usize {
+    match name.rfind('.') {
+        Some(i) if i > 0 => name[..i].chars().count(),
+        _ => name.chars().count(),
     }
 }
 
@@ -1091,6 +1117,53 @@ mod tests {
             t.rename_state,
             Some((dir.path().join("src"), "src".to_string()))
         );
+    }
+
+    /// Starts an inline rename of `name` in `dir`, types `typed` over it
+    /// and presses Enter; the name the tree then asks for.
+    fn typed_over(dir: &Path, name: &str, typed: &str) -> Option<FileTreeAction> {
+        let mut t = loaded(dir);
+        t.rename_state = Some((dir.join(name), name.to_string()));
+        let mut h = Harness::new();
+        h.frame(&mut t, vec![]);
+        h.frame(&mut t, vec![egui::Event::Text(typed.into())]);
+        let enter = egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        h.frame(&mut t, vec![enter]);
+        t.context_action.take()
+    }
+
+    #[test]
+    fn a_rename_starts_with_the_name_selected_but_its_extension() {
+        let dir = workspace();
+        let readme = dir.path().join("readme.md");
+        assert_eq!(
+            typed_over(dir.path(), "readme.md", "notes"),
+            Some(FileTreeAction::Rename(readme, "notes.md".into()))
+        );
+        // A new file's name has no extension: typing replaces all of it.
+        fs::write(dir.path().join("untitled"), "").unwrap();
+        assert_eq!(
+            typed_over(dir.path(), "untitled", "main.rs"),
+            Some(FileTreeAction::Rename(
+                dir.path().join("untitled"),
+                "main.rs".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn the_selected_stem_leaves_out_the_extension_only() {
+        assert_eq!(stem_chars("main.rs"), 4);
+        assert_eq!(stem_chars("archive.tar.gz"), 11);
+        assert_eq!(stem_chars("untitled"), 8);
+        assert_eq!(stem_chars(".gitignore"), 10);
+        assert_eq!(stem_chars("été.md"), 3);
     }
 
     #[test]

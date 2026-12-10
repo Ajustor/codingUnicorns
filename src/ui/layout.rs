@@ -602,9 +602,21 @@ pub fn render(app: &mut CodingUnicorns, ui: &mut egui::Ui) {
                                 FileTreeAction::Rename(old_path, new_name) => {
                                     app.rename_path(&old_path, &new_name);
                                     app.file_tree.reload_children();
+                                    if app.pending_new_file.as_ref() == Some(&old_path) {
+                                        app.pending_new_file = None;
+                                        // Under its new name, or its old one if
+                                        // the rename was refused.
+                                        let renamed = old_path.with_file_name(&new_name);
+                                        app.open_file(if renamed.is_file() {
+                                            renamed
+                                        } else {
+                                            old_path
+                                        });
+                                    }
                                 }
                                 FileTreeAction::NewFile(parent) => {
-                                    // Create with a temp name then immediately enter inline rename
+                                    // Created under a free name, typed over inline;
+                                    // opened once the name is in.
                                     let new_path = find_free_path(&parent, "untitled", false);
                                     let _ = std::fs::write(&new_path, "");
                                     app.file_tree.reload_children();
@@ -613,7 +625,7 @@ pub fn render(app: &mut CodingUnicorns, ui: &mut egui::Ui) {
                                         .map(|n| n.to_string_lossy().to_string())
                                         .unwrap_or_default();
                                     app.file_tree.rename_state = Some((new_path.clone(), name));
-                                    app.open_file(new_path);
+                                    app.pending_new_file = Some(new_path);
                                 }
                                 FileTreeAction::NewFolder(parent) => {
                                     let new_path = find_free_path(&parent, "new_folder", true);
@@ -651,6 +663,12 @@ pub fn render(app: &mut CodingUnicorns, ui: &mut egui::Ui) {
                                         app.toast(format!("Could not open the file manager: {e}"));
                                     }
                                 }
+                            }
+                        }
+                        // The name of a new file left as it was (Escape): open it.
+                        if app.file_tree.rename_state.is_none() {
+                            if let Some(path) = app.pending_new_file.take() {
+                                app.open_file(path);
                             }
                         }
                     }
