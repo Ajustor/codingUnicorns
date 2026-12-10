@@ -33,14 +33,11 @@ impl CodingUnicorns {
         let mut later = false;
         let mut skip = false;
         let mut restart = false;
-        egui::Window::new("Update available")
-            .collapsible(false)
-            .resizable(false)
-            // Shown at startup: without a minimum width it keeps the width of
-            // the first frames, when the window may still be tiny, and wraps
-            // its text a few words per line.
-            .min_width(UPDATE_DIALOG_WIDTH)
-            .anchor(egui::Align2::RIGHT_BOTTOM, [-16.0, -40.0])
+        // Escape or a click beside it only hides it: no choice is made for
+        // the user (Later would also install on quit). Nothing has the focus
+        // either: an Enter typed at startup must not install.
+        let dialog = unicorns_ui::Dialog::new("update_dialog", "Update available")
+            .width(UPDATE_DIALOG_WIDTH)
             .show(ctx, |ui| {
                 ui.label(format!(
                     "Coding Unicorns v{} is available (you have v{}).",
@@ -61,10 +58,9 @@ impl CodingUnicorns {
                         });
                 }
                 ui.hyperlink_to("Download page", &info.page_url);
-                ui.add_space(8.0);
-                ui.horizontal(|ui| match &self.updater.state {
+                unicorns_ui::dialog::buttons(ui, |ui| match &self.updater.state {
                     UpdateState::Available(_) => {
-                        install = ui.button("Install").clicked();
+                        install = unicorns_ui::kit::primary_button(ui, "Install", true).clicked();
                         later = ui.button("Later").clicked();
                         skip = ui.button("Skip this version").clicked();
                     }
@@ -74,12 +70,16 @@ impl CodingUnicorns {
                     }
                     UpdateState::Ready(_) => {
                         ui.label("Update ready: it installs when you quit.");
-                        restart = ui.button("Restart now").clicked();
+                        restart =
+                            unicorns_ui::kit::primary_button(ui, "Restart now", true).clicked();
                         later = ui.button("Later").clicked();
                     }
                     _ => {}
                 });
             });
+        if dialog.dismissed {
+            self.updater.dismissed = true;
+        }
 
         if install {
             self.updater.install(ctx);

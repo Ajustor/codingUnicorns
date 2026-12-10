@@ -16,15 +16,16 @@ pub fn popup_frame(palette: Palette, spacing: Spacing) -> egui::Frame {
         })
 }
 
-/// A small centred modal. Returns `Some(true)` if confirmed, `Some(false)` if cancelled,
-/// `None` while still open. Caller clears its trigger state on a `Some(_)`.
+/// A small centred modal asking to delete something. Returns `Some(true)` if
+/// confirmed, `Some(false)` if cancelled, `None` while still open. Caller
+/// clears its trigger state on a `Some(_)`.
 pub fn confirm_dialog(
     ctx: &egui::Context,
-    palette: Palette,
+    _palette: Palette,
     title: &str,
     message: &str,
 ) -> Option<bool> {
-    choice_dialog(ctx, palette, "confirm_modal", title, message, |ui| {
+    unicorns_ui::dialog::confirm(ctx, "confirm_modal", title, message, |ui| {
         unicorns_ui::kit::danger_button(ui, "Delete", true)
     })
 }
@@ -32,60 +33,15 @@ pub fn confirm_dialog(
 /// Like [`confirm_dialog`], for a non-destructive action named `action`.
 pub fn action_dialog(
     ctx: &egui::Context,
-    palette: Palette,
+    _palette: Palette,
     id: &str,
     title: &str,
     message: &str,
     action: &str,
 ) -> Option<bool> {
-    choice_dialog(ctx, palette, id, title, message, |ui| {
+    unicorns_ui::dialog::confirm(ctx, id, title, message, |ui| {
         unicorns_ui::kit::primary_button(ui, action, true)
     })
-}
-
-/// A modal with Cancel and the button `confirm` draws: `Some(true)` /
-/// `Some(false)` once chosen, `None` while open.
-fn choice_dialog(
-    ctx: &egui::Context,
-    palette: Palette,
-    id: &str,
-    title: &str,
-    message: &str,
-    confirm: impl FnOnce(&mut egui::Ui) -> egui::Response,
-) -> Option<bool> {
-    // egui::Modal renders a dimming, input-blocking backdrop, so clicks/keys can't
-    // reach the editor or file tree behind it — a real modal, unlike a bare Window.
-    let modal = egui::Modal::new(egui::Id::unique(id)).show(ctx, |ui| {
-        ui.set_max_width(360.0);
-        ui.heading(title);
-        ui.add_space(8.0);
-        ui.label(egui::RichText::new(message).color(palette.text));
-        ui.add_space(12.0);
-        let mut choice: Option<bool> = None;
-        ui.horizontal(|ui| {
-            let cancel = ui.button("Cancel");
-            let confirm = confirm(ui);
-            // Focus the confirm button unless Tab moved to Cancel: Enter then
-            // confirms, and the editor behind, which takes back a free focus,
-            // can't get the key.
-            if !cancel.has_focus() && !confirm.has_focus() {
-                confirm.request_focus();
-            }
-            if cancel.clicked() {
-                choice = Some(false);
-            }
-            if confirm.clicked() {
-                choice = Some(true);
-            }
-        });
-        choice
-    });
-    let mut result = modal.inner;
-    // Backdrop click or Escape → treat as cancel.
-    if result.is_none() && modal.should_close() {
-        result = Some(false);
-    }
-    result
 }
 
 pub struct Toast {
