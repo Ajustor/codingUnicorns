@@ -826,6 +826,20 @@ impl Editor {
         self.is_modified = true;
     }
 
+    /// Undo the last change.
+    pub fn undo(&mut self) {
+        self.buffer.undo();
+        self.is_modified = !self.buffer.is_saved();
+        self.content_version = self.content_version.wrapping_add(1);
+    }
+
+    /// Redo the last undone change.
+    pub fn redo(&mut self) {
+        self.buffer.redo();
+        self.is_modified = !self.buffer.is_saved();
+        self.content_version = self.content_version.wrapping_add(1);
+    }
+
     /// Apply language-server text edits (start line/col, end line/col, new
     /// text), all expressed against the current text, as one undo step. Each
     /// range is replaced exactly, whatever lines it spans; ranges past the end
@@ -2337,24 +2351,13 @@ impl Editor {
 
                                         // Undo
                                         egui::Key::Z if modifiers.command && !modifiers.shift => {
-                                            self.buffer.undo();
-                                            self.is_modified = !self.buffer.is_saved();
-                                            self.content_version =
-                                                self.content_version.wrapping_add(1);
+                                            self.undo();
                                         }
                                         // Redo (Ctrl+Shift+Z or Ctrl+Y)
                                         egui::Key::Z if modifiers.command && modifiers.shift => {
-                                            self.buffer.redo();
-                                            self.is_modified = !self.buffer.is_saved();
-                                            self.content_version =
-                                                self.content_version.wrapping_add(1);
+                                            self.redo();
                                         }
-                                        egui::Key::Y if modifiers.command => {
-                                            self.buffer.redo();
-                                            self.is_modified = !self.buffer.is_saved();
-                                            self.content_version =
-                                                self.content_version.wrapping_add(1);
-                                        }
+                                        egui::Key::Y if modifiers.command => self.redo(),
 
                                         // Select All
                                         egui::Key::A if modifiers.command => {
