@@ -14,6 +14,15 @@ struct ShowContext<'a> {
     opened: &'a mut Option<PathBuf>,
     action: &'a mut Option<FileTreeAction>,
     rename_state: &'a mut Option<(PathBuf, String)>,
+    /// The entries picked with Ctrl / Shift + click.
+    marked: &'a [PathBuf],
+    /// An entry clicked with Ctrl or Shift held, resolved once the rows are
+    /// drawn: (entry, Shift held).
+    pick: &'a mut Option<(PathBuf, bool)>,
+    /// The rows drawn, top to bottom (Shift + click picks a run of them).
+    visible: &'a mut Vec<PathBuf>,
+    /// An entry was clicked with no Ctrl or Shift held.
+    plain_click: &'a mut bool,
     repo: Option<&'a git2::Repository>,
     show_gitignored: bool,
     marks: &'a GitMarks,
@@ -35,8 +44,13 @@ pub struct FileTree {
     /// The tree was clicked last: Ctrl+C / Ctrl+V act on its files, not on
     /// the editor (which keeps the keyboard focus).
     active: bool,
-    /// File copied with Ctrl+C, duplicated by Ctrl+V.
-    clipboard: Option<PathBuf>,
+    /// Files copied with Ctrl+C, duplicated by Ctrl+V.
+    clipboard: Vec<PathBuf>,
+    /// Several entries picked (Ctrl + click toggles one, Shift + click
+    /// picks a run): the bulk actions act on them. Empty for none.
+    pub marked: Vec<PathBuf>,
+    /// Where a Shift + click run starts.
+    anchor: Option<PathBuf>,
 }
 
 /// What git says about an explorer entry, shown by its colour. Ordered by
@@ -94,7 +108,7 @@ impl GitMarks {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum FileTreeAction {
     OpenFile(PathBuf),
     NewFile(PathBuf),        // parent dir
@@ -105,6 +119,13 @@ pub enum FileTreeAction {
     CopyPath(PathBuf),
     /// Copy a file into a folder, under a free "-copie" name.
     Duplicate(PathBuf, PathBuf), // file, destination dir
+    /// Delete the picked entries (after a confirmation).
+    DeleteMany(Vec<PathBuf>),
+    /// Copy the picked entries' paths, one per line.
+    CopyPaths(Vec<PathBuf>),
+    /// Copy the picked files, each under a free "-copie" name: into the
+    /// folder given (Ctrl+V), or beside itself (`None`).
+    DuplicateMany(Vec<PathBuf>, Option<PathBuf>),
 }
 
 impl FileTree {
@@ -118,7 +139,9 @@ impl FileTree {
             show_gitignored: false,
             marks: GitMarks::default(),
             active: false,
-            clipboard: None,
+            clipboard: Vec::new(),
+            marked: Vec::new(),
+            anchor: None,
         }
     }
 
@@ -184,11 +207,18 @@ impl FileTree {
             action = self.handle_clipboard_keys(ui);
         }
         let mut rename_state = self.rename_state.take();
+        let mut pick = None;
+        let mut visible = Vec::new();
+        let mut plain_click = false;
         let mut ctx = ShowContext {
             selected: &mut self.selected,
             opened: &mut opened,
             action: &mut action,
             rename_state: &mut rename_state,
+            marked: &self.marked,
+            pick: &mut pick,
+            visible: &mut visible,
+            plain_click: &mut plain_click,
             repo: self.repo.as_ref(),
             show_gitignored: self.show_gitignored,
             marks: &self.marks,
@@ -203,6 +233,13 @@ impl FileTree {
             self.active = pos.is_some_and(|p| ui.min_rect().contains(p));
         }
         self.rename_state = rename_state;
+        if let Some((path, run)) = pick {
+            self.pick(path, run, &visible);
+        } else if plain_click {
+            // A plain click picks just the entry clicked.
+            self.marked.clear();
+            self.anchor = opened.clone().or_else(|| self.selected.clone());
+        }
         // Store non-open actions for the caller to pick up
         if let Some(a) = action {
             match &a {
@@ -215,6 +252,66 @@ impl FileTree {
             }
         }
         opened
+    }
+
+    /// Opens the folders down to `path` (itself included), so its row is
+    /// drawn: a new entry is named there.
+    pub fn expand_to(&mut self, path: &Path) {
+        let (repo, show) = (self.repo.as_ref(), self.show_gitignored);
+        let mut cur = self.root.as_mut();
+        while let Some(entry) = cur {
+            if !path.starts_with(&entry.path) {
+                return;
+            }
+            if entry.is_dir && !entry.is_expanded {
+                entry.is_expanded = true;
+                entry.reload_recursive(repo, show);
+            }
+            if entry.path == path {
+                return;
+            }
+            cur = entry
+                .children
+                .iter_mut()
+                .find(|c| path.starts_with(&c.path));
+        }
+    }
+
+    /// Ctrl + click on `path` (`run` false) puts it in the picked entries
+    /// or takes it out; Shift + click (`run` true) picks the rows from the
+    /// anchor to it, `visible` being the rows in order.
+    fn pick(&mut self, path: PathBuf, run: bool, visible: &[PathBuf]) {
+        if self.marked.is_empty() {
+            // Picking starts from the entry already selected.
+            self.marked.extend(self.selected.clone());
+        }
+        let anchor = self.anchor.clone().or_else(|| self.selected.clone());
+        let at = |p: &PathBuf| visible.iter().position(|v| v == p);
+        match (run, anchor.as_ref().and_then(at), at(&path)) {
+            (true, Some(a), Some(b)) => {
+                let (lo, hi) = (a.min(b), a.max(b));
+                self.marked = visible[lo..=hi].to_vec();
+            }
+            _ => {
+                if let Some(i) = self.marked.iter().position(|m| m == &path) {
+                    self.marked.remove(i);
+                } else {
+                    self.marked.push(path.clone());
+                }
+                self.anchor = Some(path.clone());
+            }
+        }
+        self.selected = Some(path);
+    }
+
+    /// The entries an action applies to: the picked ones, or the selected
+    /// one.
+    fn targets(&self) -> Vec<PathBuf> {
+        if self.marked.is_empty() {
+            self.selected.iter().cloned().collect()
+        } else {
+            self.marked.clone()
+        }
     }
 
     /// The rename shortcut (F2) pressed while the tree was clicked last:
@@ -243,7 +340,7 @@ impl FileTree {
     /// one, or ask to delete the selected one. Any other key means the user is
     /// typing elsewhere: the tree lets go.
     fn handle_clipboard_keys(&mut self, ui: &mut egui::Ui) -> Option<FileTreeAction> {
-        let (mut copy, mut paste, mut delete) = (false, false, false);
+        let (mut copy, mut paste, mut delete, mut escape) = (false, false, false, false);
         ui.input_mut(|i| {
             i.events.retain(|e| match e {
                 egui::Event::Copy => {
@@ -276,6 +373,14 @@ impl FileTree {
                     delete |= *pressed;
                     false
                 }
+                egui::Event::Key {
+                    key: egui::Key::Escape,
+                    pressed: true,
+                    ..
+                } if !self.marked.is_empty() => {
+                    escape = true;
+                    false
+                }
                 egui::Event::Key { pressed: true, .. } | egui::Event::Text(_) => {
                     self.active = false;
                     true
@@ -283,20 +388,36 @@ impl FileTree {
                 _ => true,
             })
         });
+        if escape {
+            self.marked.clear();
+        }
         if delete {
-            return self.selected.clone().map(FileTreeAction::Delete);
+            let mut targets = self.targets();
+            return match targets.len() {
+                0 => None,
+                1 => targets.pop().map(FileTreeAction::Delete),
+                _ => Some(FileTreeAction::DeleteMany(targets)),
+            };
         }
-        if copy && self.selected.is_some() {
-            self.clipboard = self.selected.clone();
+        if copy {
+            let files: Vec<PathBuf> = self.targets().into_iter().filter(|p| !p.is_dir()).collect();
+            if !files.is_empty() {
+                self.clipboard = files;
+            }
         }
-        let src = self.clipboard.clone().filter(|_| paste)?;
+        if !paste || self.clipboard.is_empty() {
+            return None;
+        }
         let dir = self
             .selected
             .as_deref()
-            .unwrap_or(&src)
+            .unwrap_or(&self.clipboard[0])
             .parent()?
             .to_path_buf();
-        Some(FileTreeAction::Duplicate(src, dir))
+        Some(match self.clipboard.as_slice() {
+            [one] => FileTreeAction::Duplicate(one.clone(), dir),
+            many => FileTreeAction::DuplicateMany(many.to_vec(), Some(dir)),
+        })
     }
 
     fn show_entry_recursive(ui: &mut egui::Ui, entry: &mut FileEntry, ctx: &mut ShowContext<'_>) {
@@ -314,14 +435,30 @@ impl FileTree {
 
             if is_renaming {
                 if let Some((_, ref mut new_name)) = ctx.rename_state {
-                    let resp = ui.add(egui::TextEdit::singleline(new_name).desired_width(150.0));
-                    resp.request_focus();
-                    if resp.lost_focus() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    let stem = stem_chars(new_name);
+                    let mut output = egui::TextEdit::singleline(new_name)
+                        .desired_width(150.0)
+                        .show(ui);
+                    let resp = output.response.clone();
+                    if !resp.has_focus() && !resp.lost_focus() {
+                        // Its first frame: focused, the name selected but its
+                        // extension, so typing replaces it.
+                        resp.request_focus();
+                        output
+                            .state
+                            .cursor
+                            .set_char_range(Some(egui::text::CCursorRange::two(
+                                egui::text::CCursor::new(0),
+                                egui::text::CCursor::new(stem),
+                            )));
+                        output.state.store(ui.ctx(), resp.id);
+                    }
+                    // Escape first: it also takes the focus away.
+                    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        *ctx.rename_state = None;
+                    } else if resp.lost_focus() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                         let new_n = new_name.clone();
                         *ctx.action = Some(FileTreeAction::Rename(entry.path.clone(), new_n));
-                        *ctx.rename_state = None;
-                    }
-                    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                         *ctx.rename_state = None;
                     }
                 }
@@ -347,8 +484,14 @@ impl FileTree {
                 if entry.ignored {
                     label = label.italics();
                 }
-                let resp = ignored_hint(ui.selectable_label(false, label), entry.ignored);
-                if resp.clicked() {
+                ctx.visible.push(entry.path.clone());
+                let picked = ctx.marked.contains(&entry.path);
+                let resp = ignored_hint(ui.selectable_label(picked, label), entry.ignored);
+                let modifiers = ui.input(|i| i.modifiers);
+                if resp.clicked() && (modifiers.command || modifiers.shift) {
+                    *ctx.pick = Some((entry.path.clone(), modifiers.shift));
+                } else if resp.clicked() {
+                    *ctx.plain_click = true;
                     entry.is_expanded = !entry.is_expanded;
                     if entry.is_expanded {
                         // Always re-read: children kept from an earlier expansion
@@ -357,6 +500,10 @@ impl FileTree {
                     }
                 }
                 resp.context_menu(|ui| {
+                    if picked && ctx.marked.len() > 1 {
+                        bulk_menu(ui, ctx);
+                        return;
+                    }
                     if ui.button("New File").clicked() {
                         *ctx.action = Some(FileTreeAction::NewFile(entry.path.clone()));
                         ui.close();
@@ -386,11 +533,10 @@ impl FileTree {
                 });
             } else {
                 let (icon, color) = file_icon(&entry.name);
-                let is_selected = ctx
-                    .selected
-                    .as_ref()
-                    .map(|s| s == &entry.path)
-                    .unwrap_or(false);
+                ctx.visible.push(entry.path.clone());
+                let picked = ctx.marked.contains(&entry.path);
+                let is_selected =
+                    picked || (ctx.marked.is_empty() && ctx.selected.as_ref() == Some(&entry.path));
                 let icon_label = egui::RichText::new(icon).color(dim_if(entry.ignored, color));
                 ui.label(icon_label);
                 let mark = ctx.marks.get(&entry.path);
@@ -400,11 +546,19 @@ impl FileTree {
                     name = name.italics();
                 }
                 let resp = ignored_hint(ui.selectable_label(is_selected, name), entry.ignored);
-                if resp.clicked() {
+                let modifiers = ui.input(|i| i.modifiers);
+                if resp.clicked() && (modifiers.command || modifiers.shift) {
+                    *ctx.pick = Some((entry.path.clone(), modifiers.shift));
+                } else if resp.clicked() {
+                    *ctx.plain_click = true;
                     *ctx.selected = Some(entry.path.clone());
                     *ctx.opened = Some(entry.path.clone());
                 }
                 resp.context_menu(|ui| {
+                    if picked && ctx.marked.len() > 1 {
+                        bulk_menu(ui, ctx);
+                        return;
+                    }
                     if ui.button("Open").clicked() {
                         *ctx.action = Some(FileTreeAction::OpenFile(entry.path.clone()));
                         ui.close();
@@ -437,6 +591,35 @@ impl FileTree {
                 Self::show_entry_recursive(ui, child, ctx);
             }
         }
+    }
+}
+
+/// The menu of an entry among several picked ones: what can be done to
+/// them all at once.
+fn bulk_menu(ui: &mut egui::Ui, ctx: &mut ShowContext<'_>) {
+    let marked = ctx.marked.to_vec();
+    let n = marked.len();
+    ui.label(egui::RichText::new(format!("{n} items selected")).weak());
+    ui.separator();
+    let files: Vec<PathBuf> = marked.iter().filter(|p| !p.is_dir()).cloned().collect();
+    if !files.is_empty() {
+        let label = match files.len() {
+            1 => "Duplicate 1 File".to_string(),
+            k => format!("Duplicate {k} Files"),
+        };
+        if ui.button(label).clicked() {
+            *ctx.action = Some(FileTreeAction::DuplicateMany(files, None));
+            ui.close();
+        }
+    }
+    if ui.button("Copy Paths").clicked() {
+        *ctx.action = Some(FileTreeAction::CopyPaths(marked.clone()));
+        ui.close();
+    }
+    ui.separator();
+    if ui.button(format!("Delete {n} Items")).clicked() {
+        *ctx.action = Some(FileTreeAction::DeleteMany(marked));
+        ui.close();
     }
 }
 
@@ -523,6 +706,16 @@ pub fn reveal(path: &std::path::Path) -> std::io::Result<()> {
             .arg(folder)
             .spawn()
             .map(|_| ())
+    }
+}
+
+/// How many characters of `name` an inline rename starts with selected:
+/// all but the extension (`main` of `main.rs`); all of a name without one
+/// or of a dotfile (`.gitignore`).
+fn stem_chars(name: &str) -> usize {
+    match name.rfind('.') {
+        Some(i) if i > 0 => name[..i].chars().count(),
+        _ => name.chars().count(),
     }
 }
 
@@ -617,6 +810,28 @@ mod tests {
             let a = self.frame(tree, vec![ev(true)]);
             let b = self.frame(tree, vec![ev(false)]);
             a.or(b)
+        }
+
+        /// Click `text` with `modifiers` held.
+        fn click_with(&mut self, tree: &mut FileTree, text: &str, modifiers: egui::Modifiers) {
+            self.frame(tree, vec![]);
+            let pos = self.pos(text);
+            let ev = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers,
+            };
+            let held = egui::Event::ModifiersChanged(modifiers);
+            self.frame(
+                tree,
+                vec![held.clone(), egui::Event::PointerMoved(pos), ev(true)],
+            );
+            self.frame(tree, vec![held, ev(false)]);
+            self.frame(
+                tree,
+                vec![egui::Event::ModifiersChanged(egui::Modifiers::NONE)],
+            );
         }
 
         /// Open the context menu on `row` and click `item` in it.
@@ -915,6 +1130,139 @@ mod tests {
         assert_eq!(names, ["added", "inner"]);
     }
 
+    /// A folder of four files, `a.txt` to `d.txt`.
+    fn four_files() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for n in ["a", "b", "c", "d"] {
+            fs::write(dir.path().join(format!("{n}.txt")), n).unwrap();
+        }
+        dir
+    }
+
+    fn names(paths: &[PathBuf]) -> Vec<String> {
+        let mut v: Vec<String> = paths
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn ctrl_click_picks_entries_and_takes_them_back_without_opening() {
+        let dir = four_files();
+        let mut t = loaded(dir.path());
+        let mut h = Harness::new();
+        h.click(&mut t, "a.txt", egui::PointerButton::Primary);
+        h.click_with(&mut t, "c.txt", egui::Modifiers::COMMAND);
+        assert_eq!(
+            names(&t.marked),
+            ["a.txt", "c.txt"],
+            "starts from the selected one"
+        );
+        h.click_with(&mut t, "d.txt", egui::Modifiers::COMMAND);
+        h.click_with(&mut t, "a.txt", egui::Modifiers::COMMAND);
+        assert_eq!(names(&t.marked), ["c.txt", "d.txt"]);
+        assert!(t.context_action.is_none());
+
+        // A plain click picks just the entry clicked again.
+        h.click(&mut t, "b.txt", egui::PointerButton::Primary);
+        assert!(t.marked.is_empty());
+        assert_eq!(t.selected, Some(dir.path().join("b.txt")));
+    }
+
+    #[test]
+    fn shift_click_picks_the_run_of_rows_from_the_last_click() {
+        let dir = four_files();
+        let mut t = loaded(dir.path());
+        let mut h = Harness::new();
+        h.click(&mut t, "b.txt", egui::PointerButton::Primary);
+        h.click_with(&mut t, "d.txt", egui::Modifiers::SHIFT);
+        assert_eq!(names(&t.marked), ["b.txt", "c.txt", "d.txt"]);
+        // From the same anchor, upward: the run is replaced.
+        h.click_with(&mut t, "a.txt", egui::Modifiers::SHIFT);
+        assert_eq!(names(&t.marked), ["a.txt", "b.txt"]);
+    }
+
+    #[test]
+    fn delete_and_copy_paste_act_on_all_the_picked_files() {
+        let dir = four_files();
+        let mut t = loaded(dir.path());
+        let mut h = Harness::new();
+        h.click(&mut t, "a.txt", egui::PointerButton::Primary);
+        h.click_with(&mut t, "b.txt", egui::Modifiers::COMMAND);
+
+        h.key(&mut t, egui::Key::Delete);
+        match t.context_action.take() {
+            Some(FileTreeAction::DeleteMany(p)) => assert_eq!(names(&p), ["a.txt", "b.txt"]),
+            other => panic!("expected DeleteMany, got {other:?}"),
+        }
+
+        h.frame(&mut t, vec![egui::Event::Copy]);
+        h.frame(&mut t, vec![egui::Event::Paste(String::new())]);
+        match t.context_action.take() {
+            Some(FileTreeAction::DuplicateMany(p, d)) => {
+                assert_eq!(names(&p), ["a.txt", "b.txt"]);
+                assert_eq!(d.as_deref(), Some(dir.path()));
+            }
+            other => panic!("expected DuplicateMany, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_plain_click_on_a_folder_drops_the_picked_entries() {
+        let dir = workspace();
+        let mut t = loaded(dir.path());
+        let mut h = Harness::new();
+        h.click(&mut t, "readme.md", egui::PointerButton::Primary);
+        h.click_with(&mut t, "src", egui::Modifiers::COMMAND);
+        assert_eq!(t.marked.len(), 2);
+        h.click(&mut t, "src", egui::PointerButton::Primary);
+        assert!(t.marked.is_empty());
+    }
+
+    #[test]
+    fn a_new_entry_in_a_closed_folder_is_drawn_to_be_named() {
+        let dir = workspace();
+        let mut t = loaded(dir.path());
+        let inner = dir.path().join("src/inner");
+        fs::write(inner.join("untitled"), "").unwrap();
+        t.expand_to(&inner);
+        t.rename_state = Some((inner.join("untitled"), "untitled".into()));
+        let mut h = Harness::new();
+        h.frame(&mut t, vec![]);
+        assert!(h.find("deep.rs").is_some(), "src/inner is open");
+        assert!(h.find("untitled").is_some(), "the name field is drawn");
+    }
+
+    #[test]
+    fn escape_drops_the_picked_entries() {
+        let dir = four_files();
+        let mut t = loaded(dir.path());
+        let mut h = Harness::new();
+        h.click(&mut t, "a.txt", egui::PointerButton::Primary);
+        h.click_with(&mut t, "b.txt", egui::Modifiers::COMMAND);
+        h.key(&mut t, egui::Key::Escape);
+        assert!(t.marked.is_empty());
+    }
+
+    #[test]
+    fn the_menu_of_a_picked_entry_acts_on_them_all() {
+        let dir = four_files();
+        let mut t = loaded(dir.path());
+        let mut h = Harness::new();
+        h.click(&mut t, "a.txt", egui::PointerButton::Primary);
+        h.click_with(&mut t, "c.txt", egui::Modifiers::COMMAND);
+        h.click(&mut t, "c.txt", egui::PointerButton::Secondary);
+        h.frame(&mut t, vec![]);
+        assert!(h.find("2 items selected").is_some());
+        h.click(&mut t, "Copy Paths", egui::PointerButton::Primary);
+        match t.context_action.take() {
+            Some(FileTreeAction::CopyPaths(p)) => assert_eq!(names(&p), ["a.txt", "c.txt"]),
+            other => panic!("expected CopyPaths, got {other:?}"),
+        }
+    }
+
     #[test]
     fn clicking_file_selects_and_opens_it() {
         let dir = workspace();
@@ -1091,6 +1439,53 @@ mod tests {
             t.rename_state,
             Some((dir.path().join("src"), "src".to_string()))
         );
+    }
+
+    /// Starts an inline rename of `name` in `dir`, types `typed` over it
+    /// and presses Enter; the name the tree then asks for.
+    fn typed_over(dir: &Path, name: &str, typed: &str) -> Option<FileTreeAction> {
+        let mut t = loaded(dir);
+        t.rename_state = Some((dir.join(name), name.to_string()));
+        let mut h = Harness::new();
+        h.frame(&mut t, vec![]);
+        h.frame(&mut t, vec![egui::Event::Text(typed.into())]);
+        let enter = egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        h.frame(&mut t, vec![enter]);
+        t.context_action.take()
+    }
+
+    #[test]
+    fn a_rename_starts_with_the_name_selected_but_its_extension() {
+        let dir = workspace();
+        let readme = dir.path().join("readme.md");
+        assert_eq!(
+            typed_over(dir.path(), "readme.md", "notes"),
+            Some(FileTreeAction::Rename(readme, "notes.md".into()))
+        );
+        // A new file's name has no extension: typing replaces all of it.
+        fs::write(dir.path().join("untitled"), "").unwrap();
+        assert_eq!(
+            typed_over(dir.path(), "untitled", "main.rs"),
+            Some(FileTreeAction::Rename(
+                dir.path().join("untitled"),
+                "main.rs".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn the_selected_stem_leaves_out_the_extension_only() {
+        assert_eq!(stem_chars("main.rs"), 4);
+        assert_eq!(stem_chars("archive.tar.gz"), 11);
+        assert_eq!(stem_chars("untitled"), 8);
+        assert_eq!(stem_chars(".gitignore"), 10);
+        assert_eq!(stem_chars("été.md"), 3);
     }
 
     #[test]

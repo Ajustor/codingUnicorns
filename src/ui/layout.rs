@@ -597,28 +597,73 @@ pub fn render(app: &mut CodingUnicorns, ui: &mut egui::Ui) {
                             match action {
                                 FileTreeAction::OpenFile(path) => app.open_file(path),
                                 FileTreeAction::Delete(path) => {
-                                    app.pending_delete = Some(path);
+                                    app.pending_delete = vec![path];
+                                }
+                                FileTreeAction::DeleteMany(paths) => {
+                                    app.pending_delete = paths;
+                                }
+                                FileTreeAction::CopyPaths(paths) => {
+                                    let text: Vec<String> = paths
+                                        .iter()
+                                        .map(|p| p.to_string_lossy().into_owned())
+                                        .collect();
+                                    ctx.copy_text(text.join("\n"));
+                                }
+                                FileTreeAction::DuplicateMany(files, dir) => {
+                                    let mut copies = 0;
+                                    for src in &files {
+                                        // Into the folder pasted in, or beside itself.
+                                        let Some(dir) = dir.as_deref().or_else(|| src.parent())
+                                        else {
+                                            continue;
+                                        };
+                                        let dest = crate::filetree::copy_destination(src, dir);
+                                        match std::fs::copy(src, &dest) {
+                                            Ok(_) => copies += 1,
+                                            Err(e) => app.toast(format!(
+                                                "Could not copy {}: {e}",
+                                                src.display()
+                                            )),
+                                        }
+                                    }
+                                    app.file_tree.reload_children();
+                                    if copies > 0 {
+                                        app.toast(format!("{copies} files duplicated"));
+                                    }
                                 }
                                 FileTreeAction::Rename(old_path, new_name) => {
                                     app.rename_path(&old_path, &new_name);
                                     app.file_tree.reload_children();
+                                    if app.pending_new_file.as_ref() == Some(&old_path) {
+                                        app.pending_new_file = None;
+                                        // Under its new name, or its old one if
+                                        // the rename was refused (the name taken).
+                                        app.open_file(if old_path.exists() {
+                                            old_path
+                                        } else {
+                                            old_path.with_file_name(&new_name)
+                                        });
+                                    }
                                 }
                                 FileTreeAction::NewFile(parent) => {
-                                    // Create with a temp name then immediately enter inline rename
+                                    // Created under a free name, typed over inline;
+                                    // opened once the name is in.
                                     let new_path = find_free_path(&parent, "untitled", false);
                                     let _ = std::fs::write(&new_path, "");
                                     app.file_tree.reload_children();
+                                    app.file_tree.expand_to(&parent);
                                     let name = new_path
                                         .file_name()
                                         .map(|n| n.to_string_lossy().to_string())
                                         .unwrap_or_default();
                                     app.file_tree.rename_state = Some((new_path.clone(), name));
-                                    app.open_file(new_path);
+                                    app.pending_new_file = Some(new_path);
                                 }
                                 FileTreeAction::NewFolder(parent) => {
                                     let new_path = find_free_path(&parent, "new_folder", true);
                                     let _ = std::fs::create_dir(&new_path);
                                     app.file_tree.reload_children();
+                                    app.file_tree.expand_to(&parent);
                                     let name = new_path
                                         .file_name()
                                         .map(|n| n.to_string_lossy().to_string())
@@ -651,6 +696,12 @@ pub fn render(app: &mut CodingUnicorns, ui: &mut egui::Ui) {
                                         app.toast(format!("Could not open the file manager: {e}"));
                                     }
                                 }
+                            }
+                        }
+                        // The name of a new file left as it was (Escape): open it.
+                        if app.file_tree.rename_state.is_none() {
+                            if let Some(path) = app.pending_new_file.take() {
+                                app.open_file(path);
                             }
                         }
                     }
@@ -1433,28 +1484,27 @@ pub fn render(app: &mut CodingUnicorns, ui: &mut egui::Ui) {
         }
     }
 
-    if let Some(path) = app.pending_delete.clone() {
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_default();
-        let kind = if path.is_dir() { "folder" } else { "file" };
-        match crate::ui::widgets::confirm_dialog(
-            ctx,
-            app.palette,
-            "Confirm delete",
-            &format!("Delete {kind} \"{name}\"? This cannot be undone."),
-        ) {
+    if !app.pending_delete.is_empty() {
+        let message = delete_question(&app.pending_delete);
+        match crate::ui::widgets::confirm_dialog(ctx, app.palette, "Confirm delete", &message) {
             Some(true) => {
-                if path.is_dir() {
-                    let _ = std::fs::remove_dir_all(&path);
-                } else {
-                    let _ = std::fs::remove_file(&path);
+                let paths = std::mem::take(&mut app.pending_delete);
+                let mut failed = 0;
+                for path in deletion_roots(&paths) {
+                    let done = if path.is_dir() {
+                        std::fs::remove_dir_all(path)
+                    } else {
+                        std::fs::remove_file(path)
+                    };
+                    failed += usize::from(done.is_err());
                 }
+                if failed > 0 {
+                    app.toast(format!("{failed} items could not be deleted"));
+                }
+                app.file_tree.marked.clear();
                 app.file_tree.reload_children();
-                app.pending_delete = None;
             }
-            Some(false) => app.pending_delete = None,
+            Some(false) => app.pending_delete.clear(),
             None => {}
         }
     }
@@ -1556,6 +1606,48 @@ fn welcome_screen(ui: &mut egui::Ui, recent: &[String]) -> Option<std::path::Pat
 }
 
 /// Find a free path like `parent/base`, `parent/base1`, `parent/base2`, …
+/// The question asked before deleting `paths`.
+fn delete_question(paths: &[std::path::PathBuf]) -> String {
+    match paths {
+        [path] => {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let kind = if path.is_dir() { "folder" } else { "file" };
+            format!("Delete {kind} \"{name}\"? This cannot be undone.")
+        }
+        many => {
+            const SHOWN: usize = 5;
+            let mut names: Vec<String> = many
+                .iter()
+                .take(SHOWN)
+                .map(|p| {
+                    let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
+                    format!("• {}", name.unwrap_or_default())
+                })
+                .collect();
+            if many.len() > SHOWN {
+                names.push(format!("+{} more", many.len() - SHOWN));
+            }
+            format!(
+                "Delete these {} items? This cannot be undone.\n\n{}",
+                many.len(),
+                names.join("\n")
+            )
+        }
+    }
+}
+
+/// The entries of `paths` not inside another one of them: deleting a folder
+/// deletes what it holds.
+fn deletion_roots(paths: &[std::path::PathBuf]) -> Vec<&std::path::PathBuf> {
+    paths
+        .iter()
+        .filter(|p| !paths.iter().any(|q| q != *p && p.starts_with(q)))
+        .collect()
+}
+
 fn find_free_path(parent: &std::path::Path, base: &str, _is_dir: bool) -> std::path::PathBuf {
     let candidate = parent.join(base);
     if !candidate.exists() {
@@ -1586,6 +1678,33 @@ fn dragged_split_ratio(ratio: f32, dx: f32, width: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_folder_and_what_it_holds_are_deleted_once() {
+        use std::path::PathBuf;
+        let paths: Vec<PathBuf> = ["w/src", "w/src/lib.rs", "w/readme.md", "w/srcx"]
+            .iter()
+            .map(PathBuf::from)
+            .collect();
+        let roots: Vec<&PathBuf> = super::deletion_roots(&paths);
+        assert_eq!(roots, [&paths[0], &paths[2], &paths[3]]);
+    }
+
+    #[test]
+    fn the_delete_question_names_one_entry_or_counts_them() {
+        use std::path::PathBuf;
+        let one = super::delete_question(&[PathBuf::from("nowhere/notes.md")]);
+        assert_eq!(one, "Delete file \"notes.md\"? This cannot be undone.");
+        let two = super::delete_question(&[PathBuf::from("a"), PathBuf::from("b")]);
+        assert_eq!(
+            two,
+            "Delete these 2 items? This cannot be undone.\n\n• a\n• b"
+        );
+        let many: Vec<PathBuf> = (0..7).map(|i| PathBuf::from(format!("f{i}"))).collect();
+        let q = super::delete_question(&many);
+        assert!(q.starts_with("Delete these 7 items?"), "{q}");
+        assert!(q.ends_with("• f4\n+2 more"), "{q}");
+    }
+
     use crate::test_frame::{RunFrame, ShowCtx};
     use egui::{Event, Pos2, Rect};
 

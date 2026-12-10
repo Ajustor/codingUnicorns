@@ -200,7 +200,11 @@ pub struct CodingUnicorns {
     /// storingUnicorns was asked for but is not installed: offer its page.
     pub storing_install_prompt: bool,
     /// Path queued for deletion — held until the confirmation dialog resolves.
-    pub pending_delete: Option<std::path::PathBuf>,
+    /// Entries to delete once the user confirms; empty for none.
+    pub pending_delete: Vec<std::path::PathBuf>,
+    /// A file just created from the tree, whose name is being typed: opened
+    /// once the name is in (opening it at once would take the focus).
+    pub pending_new_file: Option<std::path::PathBuf>,
     /// Transient toast notifications (shown bottom-centre, fade out after 2 s).
     pub toasts: Vec<crate::ui::widgets::Toast>,
     /// GitHub release self-updater.
@@ -403,7 +407,8 @@ impl CodingUnicorns {
             image_view: Default::default(),
             lsp_downloads: Default::default(),
             debug_lsp: Default::default(),
-            pending_delete: None,
+            pending_delete: Vec::new(),
+            pending_new_file: None,
             storing_install_prompt: false,
             toasts: Vec::new(),
             updater: crate::updater::Updater::new(),
