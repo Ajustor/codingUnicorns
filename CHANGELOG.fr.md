@@ -8,6 +8,18 @@ de mise à jour de l'application : les deux fichiers évoluent ensemble.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les
 numéros de version suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [0.32.0] - 2026-12-10
+
+### Ajouté
+
+- Les fichiers CSV et TSV ont un aperçu, comme les fichiers Markdown
+  (Ctrl+Maj+V, ou Preview dans la barre de titre) : le fichier en tableau à côté
+  de sa source. Le séparateur (virgule, point-virgule, tabulation, barre
+  verticale) est trouvé tout seul et les champs entre guillemets sont lus comme
+  il faut. Cliquez sur le nom d'une colonne pour trier (les nombres comme des
+  nombres), filtrez les lignes, redimensionnez les colonnes ; cliquez sur une
+  cellule pour placer le curseur dessus dans la source.
+
 ## [0.31.2] - 2026-12-10
 
 ### Corrigé

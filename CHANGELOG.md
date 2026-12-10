@@ -8,6 +8,17 @@ translation, [`CHANGELOG.fr.md`](CHANGELOG.fr.md), is kept in step with it.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.32.0] - 2026-12-10
+
+### Added
+
+- CSV and TSV files have a preview, as Markdown files do (Ctrl+Shift+V, or
+  Preview in the title bar): the file as a table beside its source. The
+  delimiter (comma, semicolon, tab, pipe) is found by itself and quoted fields
+  are read as they should be. Click a column's name to sort by it (numbers as
+  numbers), filter the rows, resize the columns; click a cell to put the cursor
+  on it in the source.
+
 ## [0.31.2] - 2026-12-10
 
 ### Fixed
