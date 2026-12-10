@@ -8,6 +8,14 @@ de mise à jour de l'application : les deux fichiers évoluent ensemble.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les
 numéros de version suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [0.33.1] - 2026-12-10
+
+### Corrigé
+
+- L'aperçu CSV se redimensionne de nouveau quand le fichier a beaucoup de
+  colonnes : le tableau rendait l'aperçu aussi large que la fenêtre. Il
+  défile maintenant horizontalement dans l'aperçu.
+
 ## [0.33.0] - 2026-12-10
 
 ### Ajouté

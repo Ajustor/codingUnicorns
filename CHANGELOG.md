@@ -8,6 +8,14 @@ translation, [`CHANGELOG.fr.md`](CHANGELOG.fr.md), is kept in step with it.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.33.1] - 2026-12-10
+
+### Fixed
+
+- The CSV preview can be resized again when the file has many columns: the
+  table used to make the preview as wide as the window. It now scrolls
+  sideways inside the preview.
+
 ## [0.33.0] - 2026-12-10
 
 ### Added
