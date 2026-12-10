@@ -8,6 +8,25 @@ translation, [`CHANGELOG.fr.md`](CHANGELOG.fr.md), is kept in step with it.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.33.0] - 2026-12-10
+
+### Added
+
+- Pick several entries in the explorer: Ctrl + click adds or removes one,
+  Shift + click picks a run, a plain click or Escape goes back to one.
+  Delete removes them all after one confirmation that names them, Ctrl+C /
+  Ctrl+V duplicates the files, and the right-click menu offers Duplicate,
+  Copy Paths and Delete for them all.
+
+### Changed
+
+- A new file or folder from the explorer starts with its name selected:
+  type the name, then Enter. The file opens once named; its folder opens if
+  it was closed. Renaming (F2) selects the name but its extension.
+- The update dialog looks like the app's other dialogs, in the middle of the
+  window. Escape or a click beside it only hides it, and an Enter typed at
+  startup no longer installs the update.
+
 ## [0.32.0] - 2026-12-10
 
 ### Added

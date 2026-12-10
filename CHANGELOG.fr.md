@@ -8,6 +8,26 @@ de mise à jour de l'application : les deux fichiers évoluent ensemble.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les
 numéros de version suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [0.33.0] - 2026-12-10
+
+### Ajouté
+
+- Sélection de plusieurs éléments dans l'explorateur : Ctrl + clic en ajoute
+  ou en retire un, Maj + clic sélectionne une plage, un clic simple ou Échap
+  revient à un seul. Suppr les supprime tous après une seule confirmation qui
+  les nomme, Ctrl+C / Ctrl+V duplique les fichiers, et le clic droit propose
+  Duplicate, Copy Paths et Delete pour tous.
+
+### Modifié
+
+- Un nouveau fichier ou dossier créé depuis l'explorateur démarre avec son
+  nom sélectionné : tapez le nom, puis Entrée. Le fichier s'ouvre une fois
+  nommé ; son dossier s'ouvre s'il était fermé. Renommer (F2) sélectionne le
+  nom sans l'extension.
+- La fenêtre de mise à jour ressemble aux autres fenêtres de l'app, au milieu
+  de la fenêtre. Échap ou un clic à côté la masque seulement, et un Entrée
+  tapé au démarrage n'installe plus la mise à jour.
+
 ## [0.32.0] - 2026-12-10
 
 ### Ajouté
