@@ -620,7 +620,10 @@ fn draw_node(ui: &mut egui::Ui, node: &Node, d: &mut Draw) {
                             egui::TextEdit::multiline(&mut text.as_str())
                                 .font(egui::TextStyle::Monospace)
                                 .desired_width(f32::INFINITY)
-                                .frame(false),
+                                // Unframed, with the margin `frame(false)` kept.
+                                .frame(
+                                    egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, 2)),
+                                ),
                         );
                     });
             });
@@ -679,7 +682,7 @@ fn confirm_dialog(
 ) -> Option<bool> {
     let mut answer = None;
     egui::Window::new("Confirm")
-        .id(egui::Id::new(("ext-ui-confirm", panel_id)))
+        .id(egui::Id::unique(("ext-ui-confirm", panel_id)))
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
@@ -706,6 +709,7 @@ fn confirm_dialog(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_frame::{RunFrame, ShowCtx};
     use egui::{Event, Pos2, RawInput, Rect};
     use std::cell::RefCell;
 
@@ -765,8 +769,8 @@ mod tests {
                 ..Default::default()
             };
             let host = &mut self.host;
-            self.ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            self.ctx.run_test(input, |ctx| {
+                egui::CentralPanel::default().show_ctx(ctx, |ui| {
                     host.show(ui, "p", backend, palette());
                 });
             })
@@ -797,8 +801,10 @@ mod tests {
             .collect()
     }
 
+    /// Where the last text `label` is painted: a dialog's button is painted
+    /// after its title ("Confirm" is both).
     fn text_pos(out: &egui::FullOutput, label: &str) -> Option<Pos2> {
-        out.shapes.iter().find_map(|s| match &s.shape {
+        out.shapes.iter().rev().find_map(|s| match &s.shape {
             egui::Shape::Text(t) if t.galley.text() == label => {
                 Some(t.pos + t.galley.rect.center().to_vec2())
             }
@@ -855,8 +861,8 @@ mod tests {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0))),
                 ..Default::default()
             };
-            let _ = ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            let _ = ctx.run_test(input, |ctx| {
+                egui::CentralPanel::default().show_ctx(ctx, |ui| {
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         host.show(ui, "p", &backend, palette());
                         bottom = ui.min_rect().bottom();

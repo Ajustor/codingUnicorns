@@ -289,7 +289,7 @@ impl PrView {
     ) -> Option<PrAction> {
         self.poll();
         // The host removes the spacing between widgets: this tab needs it.
-        ui.spacing_mut().item_spacing = ui.ctx().style().spacing.item_spacing;
+        ui.spacing_mut().item_spacing = ui.ctx().global_style().spacing.item_spacing;
         egui::Frame::new()
             .inner_margin(egui::Margin::symmetric(12, 0))
             .show(ui, |ui| self.show_content(ui, palette, plugins, md_cache))
@@ -460,7 +460,7 @@ impl PrView {
             ui.separator();
 
             // ── F7 / Shift+F7 ──
-            if !ui.ctx().wants_keyboard_input() {
+            if !ui.ctx().egui_wants_keyboard_input() {
                 let (next, prev) = ui.input(|i| {
                     let f7 = i.key_pressed(egui::Key::F7);
                     (f7 && !i.modifiers.shift, f7 && i.modifiers.shift)
@@ -474,11 +474,11 @@ impl PrView {
 
             // ── Files ──
             let max_width = (ui.available_width() * 0.5).max(160.0);
-            egui::SidePanel::left(egui::Id::new(("pr-files", number)))
+            egui::Panel::left(("pr-files", number))
                 .resizable(true)
-                .default_width(260.0_f32.min(max_width))
-                .width_range(160.0..=max_width.min(600.0))
-                .show_inside(ui, |ui| {
+                .default_size(260.0_f32.min(max_width))
+                .size_range(160.0..=max_width.min(600.0))
+                .show(ui, |ui| {
                     ui.label(
                         RichText::new(format!("FILES ({})", data.files.len()))
                             .strong()
@@ -500,7 +500,7 @@ impl PrView {
                                 file_rows.push(row_rect);
                                 let row = ui.interact(
                                     row_rect,
-                                    ui.id().with(("pr-file-row", i)),
+                                    ui.scope_id().with(("pr-file-row", i)),
                                     egui::Sense::click(),
                                 );
                                 if *current_file == Some(i) {
@@ -566,7 +566,7 @@ impl PrView {
             // ── Diff ──
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
-                .show_inside(ui, |ui| {
+                .show(ui, |ui| {
                     let input = DiffInput {
                         files: &data.files,
                         threads: &data.threads,
@@ -826,6 +826,7 @@ fn load(workdir: &Path, repo: RepoRef, number: u64, config_token: &str) -> Resul
 mod tests {
     use super::*;
     use crate::git::compare::text_file;
+    use crate::test_frame::{RunFrame, ShowCtx};
     use crate::ui::diff_layout::Item;
 
     fn repo() -> RepoRef {
@@ -881,7 +882,6 @@ mod tests {
             })
             .unwrap_or_default();
         let raw = egui::RawInput {
-            modifiers,
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
                 egui::vec2(1200.0, 800.0),
@@ -889,10 +889,11 @@ mod tests {
             events,
             ..Default::default()
         };
+        let raw = crate::test_frame::with_modifiers(raw, modifiers);
         let palette = Palette::from_theme(&crate::config::Theme::default());
         let mut action = None;
-        let _ = ctx.run(raw, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let _ = ctx.run_test(raw, |ctx| {
+            egui::CentralPanel::default().show_ctx(ctx, |ui| {
                 action = view.show(ui, palette, None, cache);
             });
         });
@@ -989,8 +990,8 @@ mod tests {
                     )),
                     ..Default::default()
                 };
-                let _ = ctx.run(raw, |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
+                let _ = ctx.run_test(raw, |ctx| {
+                    egui::CentralPanel::default().show_ctx(ctx, |ui| {
                         // What the host does before routing tab content.
                         ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
                         view.show(ui, palette, None, &mut cache);

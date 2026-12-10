@@ -139,6 +139,7 @@ pub trait Plugin: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_frame::{RunFrame, ShowCtx};
 
     struct Minimal;
     impl Plugin for Minimal {
@@ -185,8 +186,8 @@ mod tests {
     fn default_render_sidebar_draws_nothing() {
         let ctx = egui::Context::default();
         let mut p = Minimal;
-        let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| p.render_sidebar("panel", ui));
+        let _ = ctx.run_test(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show_ctx(ctx, |ui| p.render_sidebar("panel", ui));
         });
     }
 }

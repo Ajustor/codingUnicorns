@@ -173,17 +173,19 @@ mod tests {
         }
 
         fn frame(&mut self, events: Vec<Event>) -> ClaudeAction {
+            // Held modifiers mirror those of any key event (as a real backend does).
+            let modifiers = events
+                .iter()
+                .find_map(|e| match e {
+                    Event::Key { modifiers, .. } => Some(*modifiers),
+                    _ => None,
+                })
+                .unwrap_or_default();
             let input = RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(600.0, 400.0))),
-                // Held modifiers mirror those of any key event (as a real backend does).
-                modifiers: events
-                    .iter()
-                    .find_map(|e| match e {
-                        Event::Key { modifiers, .. } => Some(*modifiers),
-                        _ => None,
-                    })
-                    .unwrap_or_default(),
-                events,
+                events: std::iter::once(Event::ModifiersChanged(modifiers))
+                    .chain(events)
+                    .collect(),
                 ..Default::default()
             };
             let mut action = ClaudeAction::None;
@@ -194,11 +196,14 @@ mod tests {
                 pending,
                 account,
             } = self;
-            let _ = ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            // No renderer takes the texture deltas: egui asserts they are applied.
+            ctx.run_ui(input, |root| {
+                egui::CentralPanel::default().show(root, |ui| {
                     action = panel.show(ui, session, pending.as_ref(), account.as_deref());
                 });
-            });
+            })
+            .textures_delta
+            .clear();
             action
         }
 

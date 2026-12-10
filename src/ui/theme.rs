@@ -172,6 +172,17 @@ impl Default for Spacing {
     }
 }
 
+/// The IDE's dense spacing: egui's default up to 0.31 (0.38's is roomier:
+/// buttons padded 8x2, rows 4 apart and 20 high).
+fn dense_spacing() -> egui::style::Spacing {
+    egui::style::Spacing {
+        item_spacing: egui::vec2(8.0, 3.0),
+        button_padding: egui::vec2(4.0, 1.0),
+        interact_size: egui::vec2(40.0, 18.0),
+        ..Default::default()
+    }
+}
+
 /// The app's fonts: the family's (unicorns-ui), plus a Symbola fallback and an installed Nerd Font for the terminal.
 pub fn app_fonts() -> egui::FontDefinitions {
     // The family's: the system's UI font, egui's, the Phosphor icons. Reads
@@ -300,8 +311,8 @@ pub fn apply_theme(ctx: &egui::Context, config: &crate::config::Config) -> (Pale
     let (palettes, preference) = ui_palettes(&config.theme);
     unicorns_ui::install_visuals(ctx, &palettes, preference);
     // install_visuals sets the family's roomier spacing; an editor's lists
-    // and gutters keep egui's.
-    let dense = egui::style::Spacing::default();
+    // and gutters keep the dense one.
+    let dense = dense_spacing();
     ctx.all_styles_mut(|style| {
         use egui::{FontFamily, FontId, TextStyle};
         style.spacing.item_spacing = dense.item_spacing;
@@ -326,6 +337,7 @@ pub fn apply_theme(ctx: &egui::Context, config: &crate::config::Config) -> (Pale
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_frame::RunFrame;
 
     fn pick(names: &[&str]) -> Option<String> {
         pick_nerd_font(names.iter().map(std::path::PathBuf::from))
@@ -524,7 +536,7 @@ mod tests {
             unicorns_ui::Palette::of_ctx(&ctx, egui::Theme::Light),
             unicorns_ui::Palette::family(egui::Theme::Light)
         );
-        let style = ctx.style();
+        let style = ctx.global_style();
         let v = &style.visuals;
         assert!(v.dark_mode);
         assert_eq!(v.panel_fill, family.panel);
@@ -533,8 +545,8 @@ mod tests {
             v.widgets.inactive.corner_radius,
             egui::CornerRadius::same(8)
         );
-        // The IDE keeps egui's denser spacing and its own text sizes.
-        let dense = egui::style::Spacing::default();
+        // The IDE keeps its denser spacing and its own text sizes.
+        let dense = dense_spacing();
         assert_eq!(style.spacing.item_spacing, dense.item_spacing);
         assert_eq!(style.spacing.button_padding, dense.button_padding);
         assert_eq!(style.spacing.interact_size, dense.interact_size);
@@ -565,9 +577,9 @@ mod tests {
         let mut p = None;
         // The first frame installs the preference, the second draws with it.
         for _ in 0..2 {
-            let _ = ctx.run(raw(), |ctx| p = Some(apply_theme(ctx, &config).0));
+            let _ = ctx.run_test(raw(), |ctx| p = Some(apply_theme(ctx, &config).0));
         }
-        (p.unwrap(), ctx.style())
+        (p.unwrap(), ctx.global_style())
     }
 
     #[test]
@@ -578,7 +590,7 @@ mod tests {
         assert_eq!(p.bg, Color32::from_rgb(246, 246, 246));
         assert_eq!(style.visuals.panel_fill, p.ui.panel);
         // The IDE's dense spacing, scroll bars included, in this theme too.
-        let dense = egui::style::Spacing::default();
+        let dense = dense_spacing();
         assert_eq!(style.spacing.item_spacing, dense.item_spacing);
         assert_eq!(style.spacing.scroll, dense.scroll);
     }
@@ -590,7 +602,7 @@ mod tests {
         assert!(p.ui.dark);
         assert_eq!(p.bg, Color32::from_rgb(30, 30, 30));
         assert_eq!(style.visuals.panel_fill, p.ui.panel);
-        let dense = egui::style::Spacing::default();
+        let dense = dense_spacing();
         assert_eq!(style.spacing.item_spacing, dense.item_spacing);
         assert_eq!(style.spacing.scroll, dense.scroll);
     }
@@ -604,7 +616,7 @@ mod tests {
             ..Default::default()
         };
         let mut p = None;
-        let _ = ctx.run(raw, |ctx| p = Some(apply_theme(ctx, &config).0));
+        let _ = ctx.run_test(raw, |ctx| p = Some(apply_theme(ctx, &config).0));
         assert_eq!(
             p.unwrap().ui,
             unicorns_ui::Palette::family(egui::Theme::Light)

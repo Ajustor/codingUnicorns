@@ -188,6 +188,7 @@ impl Default for PluginManager {
 mod tests {
     use super::*;
     use crate::editor::highlight::{Token, TokenKind};
+    use crate::test_frame::{RunFrame, ShowCtx};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 
@@ -415,8 +416,8 @@ mod tests {
         );
 
         let ectx = egui::Context::default();
-        let _ = ectx.run(egui::RawInput::default(), |c| {
-            egui::CentralPanel::default().show(c, |ui| {
+        let _ = ectx.run_test(egui::RawInput::default(), |c| {
+            egui::CentralPanel::default().show_ctx(c, |ui| {
                 m.render_panel("b.panel", ui);
                 m.render_panel("nope", ui);
             });

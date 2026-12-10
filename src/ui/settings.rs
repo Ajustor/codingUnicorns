@@ -892,6 +892,7 @@ fn setting_matches(query: &str, keywords: &[&str]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_frame::{RunFrame, ShowCtx};
     use std::cell::Cell;
 
     fn frame(
@@ -909,8 +910,8 @@ mod tests {
             focused: true,
             ..Default::default()
         };
-        let out = ctx.run(raw, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| body(ui));
+        let out = ctx.run_test(raw, |ctx| {
+            egui::CentralPanel::default().show_ctx(ctx, |ui| body(ui));
         });
         let mut texts = Vec::new();
         for c in &out.shapes {

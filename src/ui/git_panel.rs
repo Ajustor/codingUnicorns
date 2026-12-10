@@ -319,7 +319,7 @@ impl GitPanel {
                                 response.context_menu(|ui| {
                                     if ui.button("Create branch here…").clicked() {
                                         create_from = Some(entry.short_hash.clone());
-                                        ui.close_menu();
+                                        ui.close();
                                     }
                                 });
 
@@ -430,20 +430,20 @@ impl GitPanel {
                                         if !is_current {
                                             if ui.button("Checkout").clicked() {
                                                 checkout_name = Some(branch_name.clone());
-                                                ui.close_menu();
+                                                ui.close();
                                             }
                                             if ui.button("Merge into current").clicked() {
                                                 merge_name = Some(branch_name.clone());
-                                                ui.close_menu();
+                                                ui.close();
                                             }
                                         }
                                         if ui.button("Create new branch from here…").clicked() {
                                             create_from = Some(branch_name.clone());
-                                            ui.close_menu();
+                                            ui.close();
                                         }
                                         if ui.button("Rename…").clicked() {
                                             rename_old = Some(branch_name.clone());
-                                            ui.close_menu();
+                                            ui.close();
                                         }
                                         if !is_current {
                                             ui.separator();
@@ -455,7 +455,7 @@ impl GitPanel {
                                                 .clicked()
                                             {
                                                 delete_name = Some(branch_name.clone());
-                                                ui.close_menu();
+                                                ui.close();
                                             }
                                         }
                                     });
@@ -515,7 +515,7 @@ impl GitPanel {
                                     response.context_menu(|ui| {
                                         if ui.button("Create new branch from here…").clicked() {
                                             create_from = Some(branch.name.clone());
-                                            ui.close_menu();
+                                            ui.close();
                                         }
                                     });
                                     ui.with_layout(
@@ -850,6 +850,8 @@ fn file_kind_icon(kind: &FileChangeKind) -> (&'static str, egui::Color32) {
 mod tests {
     use super::*;
     use crate::git::{BranchGraphEntry, FileStatus, StashEntry};
+    use crate::test_frame::{RunFrame, ShowCtx};
+    use egui::epaint::text::ByteRangeExt as _;
 
     /// Every painted text section: its text and color.
     fn sections(out: &egui::FullOutput) -> Vec<(String, egui::Color32)> {
@@ -857,7 +859,7 @@ mod tests {
             match shape {
                 egui::Shape::Text(t) => {
                     for s in &t.galley.job.sections {
-                        let text = t.galley.job.text[s.byte_range.clone()].to_string();
+                        let text = t.galley.job.text[s.byte_range.as_usize()].to_string();
                         out.push((text, s.format.color));
                     }
                 }
@@ -931,8 +933,8 @@ mod tests {
         };
         let mut out = None;
         for _ in 0..2 {
-            out = Some(ctx.run(raw.clone(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            out = Some(ctx.run_test(raw.clone(), |ctx| {
+                egui::CentralPanel::default().show_ctx(ctx, |ui| {
                     panel.show(ui, &mut git, "");
                 });
             }));

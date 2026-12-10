@@ -195,6 +195,8 @@ impl Default for StatusBar {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_frame::{RunFrame, ShowCtx};
+    use egui::epaint::text::ByteRangeExt as _;
     use std::path::PathBuf;
 
     fn collect_texts(shape: &egui::Shape, out: &mut Vec<String>) {
@@ -222,8 +224,8 @@ mod tests {
             crate::ui::theme::Palette::from_theme(&crate::config::Config::default().theme);
         let ctx = egui::Context::default();
         let bar = StatusBar::default();
-        let out = ctx.run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let out = ctx.run_test(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show_ctx(ctx, |ui| {
                 bar.show(ui, editor, &git, lsp.clone(), problems, palette);
             });
         });
@@ -245,7 +247,7 @@ mod tests {
             egui::Shape::Rect(r) => fills.push(r.fill),
             egui::Shape::Text(t) => {
                 for s in &t.galley.job.sections {
-                    let text = t.galley.job.text[s.byte_range.clone()].to_string();
+                    let text = t.galley.job.text[s.byte_range.as_usize()].to_string();
                     texts.push((text, s.format.color));
                 }
             }
@@ -263,8 +265,8 @@ mod tests {
         let palette =
             crate::ui::theme::Palette::from_theme(&crate::config::Config::default().theme);
         let ctx = egui::Context::default();
-        let out = ctx.run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let out = ctx.run_test(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show_ctx(ctx, |ui| {
                 StatusBar::default().show(ui, &editor, &git, LspStatus::Ready, None, palette);
             });
         });
@@ -309,8 +311,8 @@ mod tests {
                 LspStatus::Error,
             ] {
                 let ctx = egui::Context::default();
-                let out = ctx.run(egui::RawInput::default(), |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
+                let out = ctx.run_test(egui::RawInput::default(), |ctx| {
+                    egui::CentralPanel::default().show_ctx(ctx, |ui| {
                         StatusBar::default().show(
                             ui,
                             &editor,
@@ -474,8 +476,8 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let _ = ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            let _ = ctx.run_test(input, |ctx| {
+                egui::CentralPanel::default().show_ctx(ctx, |ui| {
                     clicked = bar.show(ui, &editor, &git, LspStatus::Ready, Some((1, 0)), palette);
                 });
             });

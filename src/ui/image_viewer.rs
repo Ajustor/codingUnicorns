@@ -184,7 +184,7 @@ pub fn show(
         if (factor - 1.0).abs() > f32::EPSILON {
             view.zoom_by(factor, anchor, zoom);
         }
-        if !ui.ctx().wants_keyboard_input() {
+        if !ui.ctx().egui_wants_keyboard_input() {
             let (zin, zout, fit, actual) = ui.input(|i| {
                 (
                     i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals),
@@ -392,10 +392,7 @@ fn paint_backdrop(ui: &egui::Ui, painter: &egui::Painter, view: &mut ImageView, 
         Backdrop::Checker => {
             let tex = view.checker.get_or_insert_with(|| {
                 let (a, b) = (Color32::from_gray(204), Color32::from_gray(153));
-                let img = egui::ColorImage {
-                    size: [2, 2],
-                    pixels: vec![a, b, b, a],
-                };
+                let img = egui::ColorImage::new([2, 2], vec![a, b, b, a]);
                 ui.ctx().load_texture(
                     "image_viewer_checker",
                     img,

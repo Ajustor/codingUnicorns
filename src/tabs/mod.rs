@@ -446,7 +446,7 @@ fn tab_menu(
 ) {
     if ui.button("Close").clicked() {
         *close = Some(id);
-        ui.close_menu();
+        ui.close();
     }
     let scopes = [
         ("Close Others", CloseScope::Others),
@@ -457,7 +457,7 @@ fn tab_menu(
     for (label, scope) in scopes {
         if ui.button(label).clicked() {
             *bulk = Some((scope, id));
-            ui.close_menu();
+            ui.close();
         }
     }
 }
@@ -478,6 +478,7 @@ fn pr_tab_title(number: u64, title: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_frame::{RunFrame, ShowCtx};
 
     // ── Headless egui harness ──────────────────────────────────────────────
 
@@ -509,11 +510,11 @@ mod tests {
                 ..Default::default()
             };
             let mut result = None;
-            let out = self.ctx.run(raw, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            let out = self.ctx.run_test(raw, |ctx| {
+                egui::CentralPanel::default().show_ctx(ctx, |ui| {
                     result = tm.show(
                         ui,
-                        egui::Id::new("tabs"),
+                        egui::Id::unique("tabs"),
                         &unicorns_ui::Palette::family(egui::Theme::Dark),
                         |_| {},
                     );
@@ -585,8 +586,11 @@ mod tests {
         let tip = format!("{} (deleted)", path.display());
         for (label, tip) in [("b.rs (deleted)", tip.as_str()), ("Settings", "Settings")] {
             let at = h.rect_of(label).center();
+            // Moved there once, then still (egui counts every move event as
+            // a movement, which delays the tooltip).
+            h.frame(&mut tm, vec![egui::Event::PointerMoved(at)]);
             for _ in 0..90 {
-                h.frame(&mut tm, vec![egui::Event::PointerMoved(at)]);
+                h.frame(&mut tm, vec![]);
             }
             assert!(
                 h.texts.iter().any(|(t, _)| t == tip),
@@ -1131,11 +1135,11 @@ mod tests {
             )),
             ..Default::default()
         };
-        let out = ctx.run(raw, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let out = ctx.run_test(raw, |ctx| {
+            egui::CentralPanel::default().show_ctx(ctx, |ui| {
                 tm.show(
                     ui,
-                    egui::Id::new("tabs"),
+                    egui::Id::unique("tabs"),
                     &unicorns_ui::Palette::family(egui::Theme::Dark),
                     |_| {},
                 );

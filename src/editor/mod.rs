@@ -178,7 +178,7 @@ fn prefix_width(
     if line.len() > LONG_LINE_BYTES {
         return cols as f32 * char_width;
     }
-    ui.fonts(|f| {
+    ui.fonts_mut(|f| {
         f.layout_no_wrap(
             line.chars().take(cols).collect(),
             font_id.clone(),
@@ -1443,15 +1443,17 @@ impl Editor {
         let font_id = egui::FontId::monospace(config.font.size);
 
         // The advance from one character to the next as egui lays text out
-        // (rounded to pixels). One "M" alone is wider by a fraction of a pixel:
-        // mapping the pointer with it drifted a column every ~30 characters.
-        let char_width = ui.fonts(|f| {
-            let width = |s: &str| {
-                f.layout_no_wrap(s.into(), font_id.clone(), egui::Color32::WHITE)
+        // (rounded to pixels), averaged over a run: one "M" alone is wider by
+        // a fraction of a pixel, and the step between two is rounded too
+        // (`MM - M` is short by 0.02px under egui 0.38): mapping the pointer
+        // with either drifted a column along a long line.
+        let char_width = ui.fonts_mut(|f| {
+            let mut width = |n: usize| {
+                f.layout_no_wrap("M".repeat(n), font_id.clone(), egui::Color32::WHITE)
                     .size()
                     .x
             };
-            width("MM") - width("M")
+            (width(101) - width(1)) / 100.0
         });
         self.char_width = char_width;
 
@@ -2951,7 +2953,7 @@ impl Editor {
                             self.is_modified = true;
                             self.content_version += 1;
                         }
-                        ui.close_menu();
+                        ui.close();
                     }
 
                     let copy_label = if has_sel { "Copy" } else { "Copy Line" };
@@ -2961,7 +2963,7 @@ impl Editor {
                             self.buffer.line(row) + "\n"
                         });
                         ui.ctx().copy_text(text);
-                        ui.close_menu();
+                        ui.close();
                     }
 
                     ui.separator();
@@ -2972,7 +2974,7 @@ impl Editor {
                         self.cursor.sel_anchor = Some((0, 0));
                         self.cursor.set_position(last_row, last_col);
                         self.cursor.sel_anchor = Some((0, 0));
-                        ui.close_menu();
+                        ui.close();
                     }
 
                     ui.separator();
@@ -2987,7 +2989,7 @@ impl Editor {
                         if let Some(word) = get_word_at(&self.buffer, row, col) {
                             self.go_to_definition_request = Some(word);
                         }
-                        ui.close_menu();
+                        ui.close();
                     }
 
                     if ui
@@ -2995,7 +2997,7 @@ impl Editor {
                         .clicked()
                     {
                         self.open_find(false);
-                        ui.close_menu();
+                        ui.close();
                     }
                 });
 
@@ -3282,7 +3284,7 @@ impl Editor {
                         );
                         painter.add(egui::epaint::TextShape::new(
                             egui::pos2(x_start - self.scroll_offset.x, y),
-                            ui.fonts(|f| f.layout_job(job)),
+                            ui.fonts_mut(|f| f.layout_job(job)),
                             egui::Color32::WHITE,
                         ));
                         if config.editor.line_numbers {
@@ -3715,7 +3717,7 @@ impl Editor {
                     }
                     let long_line = visible_cols.is_some();
                     let text_x = visible_cols.map_or(0.0, |c| c.start as f32 * char_width);
-                    let galley = ui.fonts(|f| f.layout_job(job));
+                    let galley = ui.fonts_mut(|f| f.layout_job(job));
                     let text_width = galley.size().x;
                     // Clip to the content area (right of the gutter) so horizontally
                     // scrolled text doesn't draw over the line-number gutter.
@@ -3780,7 +3782,7 @@ impl Editor {
                             let line = self.buffer.line(line_idx);
                             let underline_x_start = text_origin
                                 + inlay_shift(&inlays, hover_start, true, char_width)
-                                + ui.fonts(|f| {
+                                + ui.fonts_mut(|f| {
                                     let text: String = line.chars().take(hover_start).collect();
                                     f.layout_no_wrap(text, font_id.clone(), egui::Color32::WHITE)
                                         .size()
@@ -3788,7 +3790,7 @@ impl Editor {
                                 });
                             let underline_x_end = text_origin
                                 + inlay_shift(&inlays, hover_end, false, char_width)
-                                + ui.fonts(|f| {
+                                + ui.fonts_mut(|f| {
                                     let text: String = line.chars().take(hover_end).collect();
                                     f.layout_no_wrap(text, font_id.clone(), egui::Color32::WHITE)
                                         .size()
@@ -4138,7 +4140,7 @@ impl Editor {
                             .collect();
 
                         // Determine anchor: below the hovered word, or above if near bottom.
-                        let screen_rect = ui.ctx().screen_rect();
+                        let screen_rect = ui.ctx().content_rect();
                         let raw_anchor = self
                             .hover_tooltip_anchor
                             .unwrap_or(self.hover_pos + egui::vec2(0.0, line_height + 4.0));
@@ -4157,7 +4159,7 @@ impl Editor {
                         let diag_in_card = self.diag_hover_msg.clone().filter(|m| !m.is_empty());
                         let diag_severity = self.diag_hover_severity.clone();
                         hover_card_shown = true;
-                        let area_resp = egui::Area::new(egui::Id::new("hover_sig_tooltip"))
+                        let area_resp = egui::Area::new(egui::Id::unique("hover_sig_tooltip"))
                             .fixed_pos(anchor)
                             .order(egui::Order::Tooltip)
                             .constrain(true)
@@ -4214,7 +4216,7 @@ impl Editor {
                                                                 ui.set_max_width(520.0);
                                                                 for job in &sec.jobs {
                                                                     ui.label(
-                                                                        egui::WidgetText::LayoutJob(
+                                                                        egui::WidgetText::from(
                                                                             job.clone(),
                                                                         ),
                                                                     );
@@ -4225,11 +4227,9 @@ impl Editor {
                                                             if job.sections.is_empty() {
                                                                 ui.add_space(4.0);
                                                             } else {
-                                                                ui.label(
-                                                                    egui::WidgetText::LayoutJob(
-                                                                        job.clone(),
-                                                                    ),
-                                                                );
+                                                                ui.label(egui::WidgetText::from(
+                                                                    job.clone(),
+                                                                ));
                                                             }
                                                         }
                                                     }
@@ -4245,7 +4245,7 @@ impl Editor {
                                             {
                                                 ui.ctx().data_mut(|d| {
                                                     d.insert_temp(
-                                                        egui::Id::new("hover_goto_clicked"),
+                                                        egui::Id::unique("hover_goto_clicked"),
                                                         true,
                                                     );
                                                 });
@@ -4262,12 +4262,12 @@ impl Editor {
                         // by checking if the area was clicked on the button region.
                         // Simpler: render a second pass check is complex; use a shared flag via id-based memory.
                         let goto_clicked = ui.ctx().data(|d| {
-                            d.get_temp::<bool>(egui::Id::new("hover_goto_clicked"))
+                            d.get_temp::<bool>(egui::Id::unique("hover_goto_clicked"))
                                 .unwrap_or(false)
                         });
                         if goto_clicked {
                             ui.ctx().data_mut(|d| {
-                                d.remove::<bool>(egui::Id::new("hover_goto_clicked"));
+                                d.remove::<bool>(egui::Id::unique("hover_goto_clicked"));
                             });
                             if let Some(ref word) = self.hover_word {
                                 self.go_to_definition_request = Some(word.clone());
@@ -4282,7 +4282,7 @@ impl Editor {
                     if !diag_msg.is_empty() && !hover_card_shown {
                         let (_, border_color) = diagnostic_badge(&self.diag_hover_severity);
                         let diag_anchor = self.hover_pos + egui::vec2(0.0, line_height + 4.0);
-                        egui::Area::new(egui::Id::new("diag_hover_tooltip"))
+                        egui::Area::new(egui::Id::unique("diag_hover_tooltip"))
                             .fixed_pos(diag_anchor)
                             .order(egui::Order::Tooltip)
                             .constrain(true)
@@ -4313,14 +4313,14 @@ impl Editor {
                         let cursor_x = rect.min.x + gutter_width + cur_col as f32 * char_width;
                         let cursor_y =
                             rect.min.y + (cur_row + 1) as f32 * line_height - self.scroll_offset.y;
-                        let screen_rect = ui.ctx().screen_rect();
+                        let screen_rect = ui.ctx().content_rect();
                         // Prefer below cursor; go above if needed.
                         let mut tl = egui::pos2(cursor_x, cursor_y + 4.0);
                         let est_h = 36.0;
                         if tl.y + est_h > screen_rect.bottom() - 4.0 {
                             tl.y = cursor_y - line_height - est_h;
                         }
-                        egui::Area::new(egui::Id::new("sig_help_tooltip"))
+                        egui::Area::new(egui::Id::unique("sig_help_tooltip"))
                             .fixed_pos(tl)
                             .order(egui::Order::Tooltip)
                             .constrain(true)
@@ -4391,6 +4391,8 @@ pub(crate) fn active_indent_block(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_frame::{RunFrame, ShowCtx};
+    use egui::epaint::text::ByteRangeExt as _;
 
     #[test]
     fn active_indent_block_spans_the_enclosing_block() {
@@ -4511,7 +4513,7 @@ mod tests {
         let section = |text: &str| {
             job.sections
                 .iter()
-                .find(|s| &job.text[s.byte_range.clone()] == text)
+                .find(|s| &job.text[s.byte_range.as_usize()] == text)
                 .unwrap()
                 .clone()
         };
@@ -4891,20 +4893,20 @@ mod tests {
                     egui::vec2(800.0, 600.0),
                 )),
                 time: Some(self.time),
-                modifiers: m,
                 events,
                 focused: true,
                 ..Default::default()
             };
+            let raw = crate::test_frame::with_modifiers(raw, m);
             let palette = self
                 .palette
                 .unwrap_or_else(|| crate::ui::theme::Palette::from_theme(&self.config.theme));
             let lsp = self.lsp_hover.take();
             let (config, plugins, bps) = (&self.config, &self.plugins, &self.breakpoints);
-            self.ctx.run(raw, |ctx| {
+            self.ctx.run_test(raw, |ctx| {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE)
-                    .show(ctx, |ui| {
+                    .show_ctx(ctx, |ui| {
                         ed.show(
                             ui,
                             config,
@@ -4939,10 +4941,10 @@ mod tests {
             };
             let palette = crate::ui::theme::Palette::from_theme(&self.config.theme);
             let (config, plugins, bps) = (&self.config, &self.plugins, &self.breakpoints);
-            self.ctx.run(raw, |ctx| {
+            self.ctx.run_test(raw, |ctx| {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE)
-                    .show(ctx, |ui| {
+                    .show_ctx(ctx, |ui| {
                         for (ed, x) in [(&mut *left, 0.0), (&mut *right, 400.0)] {
                             let rect = egui::Rect::from_min_size(
                                 egui::pos2(x, 0.0),
@@ -5838,8 +5840,8 @@ mod tests {
                 ..Default::default()
             };
             let (config, plugins, bps) = (&h.config, &h.plugins, &h.breakpoints);
-            let _ = h.ctx.run(raw, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            let _ = h.ctx.run_test(raw, |ctx| {
+                egui::CentralPanel::default().show_ctx(ctx, |ui| {
                     ed.show(
                         ui,
                         config,
@@ -5853,7 +5855,7 @@ mod tests {
                 if modal {
                     // A dialog whose button was just clicked: nothing in it
                     // holds the focus.
-                    egui::Modal::new(egui::Id::new("dialog")).show(ctx, |ui| {
+                    egui::Modal::new(egui::Id::unique("dialog")).show(ctx, |ui| {
                         ui.label("Bug / Idea");
                     });
                 }
@@ -5885,7 +5887,7 @@ mod tests {
     fn enter_in_another_text_field_does_not_reach_the_editor() {
         let (mut h, mut ed) = setup("abc");
         let mut field = String::new();
-        let field_id = egui::Id::new("other_field");
+        let field_id = egui::Id::unique("other_field");
         let palette = crate::ui::theme::Palette::from_theme(&h.config.theme);
         let mut run = |h: &mut Harness, ed: &mut Editor, events: Vec<Event>, focus_field: bool| {
             h.time += 1.0 / 60.0;
@@ -5900,14 +5902,14 @@ mod tests {
                 ..Default::default()
             };
             let (config, plugins, bps) = (&h.config, &h.plugins, &h.breakpoints);
-            let _ = h.ctx.run(raw, |ctx| {
-                egui::SidePanel::left("side").show(ctx, |ui| {
+            let _ = h.ctx.run_test(raw, |ctx| {
+                egui::Panel::left("side").show_ctx(ctx, |ui| {
                     let resp = ui.add(egui::TextEdit::singleline(&mut field).id(field_id));
                     if focus_field {
                         resp.request_focus();
                     }
                 });
-                egui::CentralPanel::default().show(ctx, |ui| {
+                egui::CentralPanel::default().show_ctx(ctx, |ui| {
                     ed.show(
                         ui,
                         config,
@@ -6703,6 +6705,8 @@ end",
         h.hover(&mut ed, p, NONE);
         let wheel = |m: Modifiers| Event::MouseWheel {
             unit: egui::MouseWheelUnit::Point,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
             delta: egui::vec2(0.0, -200.0),
             modifiers: m,
         };
@@ -6722,10 +6726,14 @@ end",
     fn a_click_far_along_a_line_lands_under_the_pointer() {
         let line = "a".repeat(120);
         let (mut h, mut ed) = setup(&line);
+        // Column 80 in view: the minimap would cover it (a frame without it
+        // first: the click hits the widgets of the last frame).
+        h.config.editor.show_minimap = false;
+        h.idle(&mut ed);
         let font = egui::FontId::monospace(h.config.font.size);
         // Where column 80 is painted: the width of the 80 chars before it, as
         // laid out (not a multiple of a measured char width).
-        let painted = h.ctx.fonts(|f| {
+        let painted = h.ctx.fonts_mut(|f| {
             f.layout_no_wrap(line[..80].into(), font, egui::Color32::WHITE)
                 .size()
                 .x
@@ -7201,6 +7209,8 @@ end",
         let p = egui::pos2(300.0, 300.0);
         let wheel = Event::MouseWheel {
             unit: egui::MouseWheelUnit::Point,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
             delta: egui::vec2(0.0, -200.0),
             modifiers: SHIFT,
         };
@@ -7217,6 +7227,8 @@ end",
             &mut ed,
             vec![Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Point,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
                 delta: egui::vec2(0.0, -1.0),
                 modifiers: NONE,
             }],
@@ -7542,8 +7554,8 @@ end",
         let h = Harness::new();
         let font = egui::FontId::monospace(14.0);
         let mut width = 0.0;
-        let _ = h.ctx.run(Default::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let _ = h.ctx.run_test(Default::default(), |ctx| {
+            egui::CentralPanel::default().show_ctx(ctx, |ui| {
                 width = prefix_width(ui, &long, 10, &font, 7.0);
             });
         });
@@ -7620,9 +7632,13 @@ end",
         let out = h.idle(&mut ed);
         assert_eq!(ed.wrap.active(), wrap);
         let colors = line_colors(&out, line);
-        assert!(
-            colors.len() >= highlight::TokenKind::ALL.len(),
-            "every kind is painted: {colors:?}"
+        // Every word painted (egui merges neighbouring sections of one
+        // format: there can be fewer sections than kinds).
+        let painted = painted_texts(&out).concat();
+        assert_eq!(
+            painted.matches("word").count(),
+            line.matches("word").count(),
+            "every kind is painted: {painted:?}"
         );
         for c in colors {
             let ratio = unicorns_ui::color::contrast(c, palette.bg);
@@ -7744,7 +7760,7 @@ end",
                 })
                 .expect("an opaque fill under the text");
             for s in &t.galley.job.sections {
-                let text = t.galley.job.text[s.byte_range.clone()].to_string();
+                let text = t.galley.job.text[s.byte_range.as_usize()].to_string();
                 let behind = if s.format.background.a() == 255 {
                     s.format.background
                 } else {

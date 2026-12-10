@@ -454,6 +454,7 @@ pub(crate) fn filled_button(
 /// Paint checks shared by the extension panels' tests.
 #[cfg(test)]
 pub(crate) mod paint_check {
+    use crate::test_frame::{RunFrame, ShowCtx};
     use egui::{Color32, Rect, Shape};
     use unicorns_ui::color::contrast;
 
@@ -493,10 +494,10 @@ pub(crate) mod paint_check {
                 events: events.take().unwrap_or_default(),
                 ..Default::default()
             };
-            last = Some(ctx.run(input, |ctx| {
+            last = Some(ctx.run_test(input, |ctx| {
                 egui::CentralPanel::default()
-                    .frame(egui::Frame::central_panel(&ctx.style()).fill(fill))
-                    .show(ctx, |ui| draw(ui));
+                    .frame(egui::Frame::central_panel(&ctx.global_style()).fill(fill))
+                    .show_ctx(ctx, |ui| draw(ui));
             }));
         }
         last.expect("a frame")
@@ -556,11 +557,14 @@ pub(crate) mod paint_check {
     }
 
     /// Asserts every opaque text of `out` reads at 4.5:1 on what is drawn
-    /// behind it, and returns them.
+    /// behind it, and returns them. Hints of empty fields are left out:
+    /// faded on purpose (egui paints them in the weak text color).
     pub(crate) fn assert_readable(out: &egui::FullOutput) -> Vec<(String, Color32, Vec<Color32>)> {
         let found = texts_on_backdrops(out);
+        let hint = unicorns_ui::visuals(&light()).weak_text_color();
         let bad: Vec<String> = found
             .iter()
+            .filter(|(_, _, colors)| !colors.contains(&hint))
             .flat_map(|(text, bg, colors)| {
                 colors
                     .iter()
@@ -615,6 +619,7 @@ pub(crate) mod paint_check {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_frame::{RunFrame, ShowCtx};
 
     fn module(id: &str) -> RegistryModule {
         remote_registry::parse_index(&format!(
@@ -726,13 +731,13 @@ description = \"\"
         let label = format!("{} Uninstall", egui_phosphor::regular::TRASH);
         let mut frame = |events: Vec<egui::Event>| {
             let mut clicked = None;
-            let out = ctx.run(
+            let out = ctx.run_test(
                 egui::RawInput {
                     events,
                     ..Default::default()
                 },
                 |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
+                    egui::CentralPanel::default().show_ctx(ctx, |ui| {
                         clicked = b.show(ui, &reg, "u");
                     });
                 },

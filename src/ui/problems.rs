@@ -237,6 +237,7 @@ fn display_path(path: &Path, workspace: Option<&Path>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_frame::{RunFrame, ShowCtx};
     use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect};
 
     fn d(line: u32, col: u32, severity: DiagSeverity, message: &str) -> Diagnostic {
@@ -361,8 +362,8 @@ mod tests {
         };
         let mut res = None;
         let ws = PathBuf::from("ws");
-        let _ = ctx.run(input, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let _ = ctx.run_test(input, |ctx| {
+            egui::CentralPanel::default().show_ctx(ctx, |ui| {
                 res = p.show(ui, Some(&ws), palette);
             });
         });

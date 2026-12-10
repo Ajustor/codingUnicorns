@@ -159,7 +159,7 @@ impl Autocomplete {
         let visible = &self.suggestions[scroll_start..end];
 
         // Decide whether to show below or above the cursor.
-        let screen_height = ctx.screen_rect().height();
+        let screen_height = ctx.content_rect().height();
         let popup_height = visible.len() as f32 * ITEM_HEIGHT + 8.0;
         let pos = if self.cursor_screen_pos.y + popup_height > screen_height {
             egui::pos2(
@@ -170,7 +170,7 @@ impl Autocomplete {
             self.cursor_screen_pos
         };
 
-        egui::Area::new(egui::Id::new("autocomplete_popup"))
+        egui::Area::new(egui::Id::unique("autocomplete_popup"))
             .fixed_pos(pos)
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
@@ -219,7 +219,7 @@ impl Autocomplete {
                                 },
                             );
                         }
-                        let galley = ui.fonts(|f| f.layout_job(job));
+                        let galley = ui.fonts_mut(|f| f.layout_job(job));
                         let text_pos = egui::pos2(
                             rect.min.x + BADGE_W,
                             rect.center().y - galley.size().y / 2.0,
@@ -271,6 +271,7 @@ fn kind_hue(kind: &str) -> (&'static str, Option<egui::Color32>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_frame::RunFrame;
 
     fn words(ws: &[&str]) -> Vec<String> {
         ws.iter().map(|w| w.to_string()).collect()
@@ -483,11 +484,11 @@ mod tests {
             ..Default::default()
         };
         for _ in 0..2 {
-            let _ = ctx.run(input(), |ctx| {
+            let _ = ctx.run_test(input(), |ctx| {
                 ac.show(ctx, palette(), crate::ui::theme::Spacing::default());
             });
         }
-        ctx.memory(|m| m.area_rect(egui::Id::new("autocomplete_popup")))
+        ctx.memory(|m| m.area_rect(egui::Id::unique("autocomplete_popup")))
     }
 
     fn popup_with(n: usize) -> Autocomplete {
@@ -534,7 +535,7 @@ mod tests {
         };
         let mut out = None;
         for _ in 0..2 {
-            out = Some(ctx.run(input(), |ctx| {
+            out = Some(ctx.run_test(input(), |ctx| {
                 ac.show(ctx, light, crate::ui::theme::Spacing::default());
             }));
         }

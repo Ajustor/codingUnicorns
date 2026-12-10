@@ -77,7 +77,7 @@ pub fn render(
     );
 
     // ── Hover detection & opacity animation ──────────────────────────────
-    let hover_id = ui.id().with("minimap_hover");
+    let hover_id = ui.scope_id().with("minimap_hover");
     let hovered = ui.ctx().input(|i| {
         i.pointer
             .hover_pos()
@@ -314,7 +314,7 @@ pub fn render(
     let mut new_scroll = None;
     let resp = ui.interact(
         minimap_rect,
-        ui.id().with("minimap_click"),
+        ui.scope_id().with("minimap_click"),
         egui::Sense::click_and_drag(),
     );
     if resp.clicked() || resp.dragged() {
@@ -335,6 +335,7 @@ pub fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_frame::{RunFrame, ShowCtx};
 
     /// The fills of the rectangles the minimap paints over `bg`, hovered.
     fn painted(bg: egui::Color32) -> Vec<egui::Color32> {
@@ -371,10 +372,10 @@ mod tests {
                 events: vec![egui::Event::PointerMoved(egui::pos2(380.0, 100.0))],
                 ..Default::default()
             };
-            out = Some(ctx.run(raw, |ctx| {
+            out = Some(ctx.run_test(raw, |ctx| {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE)
-                    .show(ctx, |ui| {
+                    .show_ctx(ctx, |ui| {
                         let painter = ui.painter().clone();
                         render(ui, &painter, screen, &data);
                     });
