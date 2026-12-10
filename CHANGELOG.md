@@ -8,6 +8,23 @@ translation, [`CHANGELOG.fr.md`](CHANGELOG.fr.md), is kept in step with it.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.35.0] - 2026-12-10
+
+### Changed
+
+- The app's dialogs share the look of the Unicorns apps: an icon, a title
+  and what they are about, their buttons on the right with the main one
+  rightmost. Unsaved changes (on quitting, on closing a tab), a file changed
+  on disk (now in the middle of the window), installing and uninstalling
+  modules, reporting an issue and the confirmations all use it; the update
+  dialog shows its header in a banner. Escape or a click beside a dialog
+  cancels it.
+
+### Fixed
+
+- The command palette's scroll bar runs along its right edge (it sat in the
+  middle of the window).
+
 ## [0.34.0] - 2026-12-10
 
 ### Added

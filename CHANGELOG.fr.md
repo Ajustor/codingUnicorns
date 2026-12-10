@@ -8,6 +8,23 @@ de mise à jour de l'application : les deux fichiers évoluent ensemble.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les
 numéros de version suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [0.35.0] - 2026-12-10
+
+### Modifié
+
+- Les fenêtres de dialogue ont l'apparence commune des apps Unicorns : une
+  icône, un titre et ce qu'elles concernent, leurs boutons à droite avec le
+  principal le plus à droite. Modifications non enregistrées (en quittant, en
+  fermant un onglet), fichier modifié sur le disque (désormais au milieu de la
+  fenêtre), installation et désinstallation de modules, signalement d'un
+  problème et confirmations l'utilisent ; la fenêtre de mise à jour affiche son
+  en-tête dans un bandeau. Échap ou un clic à côté annule.
+
+### Corrigé
+
+- La barre de défilement de la palette de commandes longe son bord droit
+  (elle était au milieu de la fenêtre).
+
 ## [0.34.0] - 2026-12-10
 
 ### Ajouté
