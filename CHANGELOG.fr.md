@@ -8,6 +8,14 @@ de mise à jour de l'application : les deux fichiers évoluent ensemble.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les
 numéros de version suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [0.35.1] - 2026-12-17
+
+### Corrigé
+
+- Un fichier modifié par un autre programme pendant que la fenêtre est
+  réduite est rechargé aussitôt : il gardait son ancien texte jusqu'au
+  prochain clic ou à la prochaine frappe dans la fenêtre.
+
 ## [0.35.0] - 2026-12-10
 
 ### Modifié

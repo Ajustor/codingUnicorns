@@ -8,6 +8,14 @@ translation, [`CHANGELOG.fr.md`](CHANGELOG.fr.md), is kept in step with it.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.35.1] - 2026-12-17
+
+### Fixed
+
+- A file changed by another program while the window is minimized is
+  reloaded right away: it used to show its old text until you next clicked
+  or typed in the window.
+
 ## [0.35.0] - 2026-12-10
 
 ### Changed
