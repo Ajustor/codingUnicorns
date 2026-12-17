@@ -365,9 +365,11 @@ impl CodingUnicorns {
         }
     }
 
-    /// Per-frame driver; call before the UI renders (it may swallow a Ctrl+S
-    /// that would overwrite external changes).
-    pub fn tick_file_watch(&mut self, ctx: &egui::Context) {
+    /// Per-frame detection, from `App::logic`: eframe 0.38 runs only `logic`
+    /// while the window is minimized or hidden (e.g. on another virtual
+    /// desktop), so a file changed meanwhile is reloaded then, not on the next
+    /// frame that draws, which may wait for the user to interact.
+    pub fn poll_file_watch(&mut self, ctx: &egui::Context) {
         // Our own saves flip is_modified true → false: adopt the new stamp so
         // the resulting watcher event isn't mistaken for an external change.
         let cur = self
@@ -406,8 +408,14 @@ impl CodingUnicorns {
         }
         if check {
             self.check_open_files();
+            // Show the reloaded text (or the prompt) as soon as the window can.
+            ctx.request_repaint();
         }
+    }
 
+    /// Per-frame UI part; call before the UI renders (it may swallow a Ctrl+S
+    /// that would overwrite external changes).
+    pub fn tick_file_watch(&mut self, ctx: &egui::Context) {
         self.intercept_conflicting_save(ctx);
         self.show_conflict_window(ctx);
     }

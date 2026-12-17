@@ -670,6 +670,8 @@ impl eframe::App for CodingUnicorns {
         }
         // Paths sent by another launch: they bring a minimized window up.
         self.open_forwarded_paths(ctx);
+        // Files changed on disk are reloaded even while the window is hidden.
+        self.poll_file_watch(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
